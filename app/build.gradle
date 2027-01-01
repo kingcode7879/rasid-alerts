@@ -1,0 +1,31 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.ali.rasidalerts'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.ali.rasidalerts'
+        minSdk 26
+        targetSdk 34
+        versionCode 41
+        versionName '1.7.14'
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+        }
+    }
+}
+
+// No external dependencies: the app is pure Android framework Java.
+dependencies {
+}

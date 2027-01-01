@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <public type="color" name="accent" id="0x7f010000" />
+    <public type="color" name="accent2" id="0x7f010001" />
+    <public type="color" name="bg" id="0x7f010002" />
+    <public type="color" name="card" id="0x7f010003" />
+    <public type="color" name="ic_launcher_background" id="0x7f010004" />
+    <public type="color" name="muted" id="0x7f010005" />
+    <public type="color" name="text" id="0x7f010006" />
+    <public type="drawable" name="ic_launcher_foreground" id="0x7f020000" />
+    <public type="drawable" name="ic_stat_bell" id="0x7f020001" />
+    <public type="mipmap" name="ic_launcher" id="0x7f030000" />
+    <public type="raw" name="amazon_root_ca1" id="0x7f040000" />
+    <public type="string" name="app_name" id="0x7f050000" />
+    <public type="string" name="notification_channel_desc" id="0x7f050001" />
+    <public type="string" name="notification_channel_name" id="0x7f050002" />
+    <public type="style" name="AppTheme" id="0x7f060000" />
+    <public type="xml" name="network_security_config" id="0x7f070000" />
+</resources>

@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">راصد الإعلانات</string>
+    <string name="notification_channel_desc">إشعارات تنبيهات الإعلانات التي تحفظها في التطبيق</string>
+    <string name="notification_channel_name">تنبيهات الإعلانات</string>
+</resources>

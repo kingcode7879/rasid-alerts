@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false">
+        <trust-anchors>
+            <certificates src="system"/>
+            <certificates src="@raw/amazon_root_ca1"/>
+        </trust-anchors>
+    </base-config>
+    <domain-config cleartextTrafficPermitted="false">
+        <domain includeSubdomains="true">haraj.com.sa</domain>
+        <trust-anchors>
+            <certificates src="system"/>
+            <certificates src="@raw/amazon_root_ca1"/>
+        </trust-anchors>
+    </domain-config>
+</network-security-config>
