@@ -10,7 +10,7 @@ import java.util.List;
  * اختبارات إضافية لكلاسات نقية: ListingFilter وNotificationPolicy وRecentListings.
  * توثّق السلوك الحالي كما هو في 1.7.14 (versionCode 41) دون أي تعديل على الكود.
  * ليست بديلًا عن اختبار الرصد الحي؛ لا تلمس MonitorEngine ولا MonitorService.
- * التشغيل: ./run-policy-tests.sh
+ * التشغيل: bash run-tests.sh
  */
 public final class FilterPolicyTests {
     private static int passed;

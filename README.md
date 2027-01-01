@@ -6,7 +6,10 @@
 وتاريخ تطور النسخ من 1.1.1 إلى 1.7.7 في `docs/VERSIONS-EVOLUTION.md`.
 تدقيق تطابق الـbytecode مع الأصلي ونتائجه في `docs/RECOVERY-NOTES.md`،
 وأداة المقارنة في `tools/dex_compare.py`، واختبارات جديدة (ليست الأصلية)
-في `app/src/test/` تُشغَّل بـ`./run-tests.sh` (257 تأكيدًا ناجحًا).
+في `app/src/test/` تُشغَّل كلها بـ`bash run-tests.sh` (257 تأكيدًا في
+RecoveryTests و104 في FilterPolicyTests). هذه الاختبارات للكلاسات النقية فقط؛
+لا تغطي MonitorEngine أو MonitorService أو MainActivity، ونجاحها لا يثبت عمل
+الرصد الحي على حراج أو الجهاز.
 
 ## بنية المشروع
 
@@ -26,8 +29,13 @@
 يحتاج JDK 17 وAndroid SDK فيه `platforms/android-34` و`build-tools/34.0.0`:
 
 ```bash
-JAVA_HOME=/path/to/jdk17 ANDROID_SDK=/path/to/android-sdk ./build.sh
+JAVA_HOME=/path/to/jdk17 ANDROID_SDK=/path/to/android-sdk \
+KEYSTORE_PASSWORD='...' bash build.sh
 ```
+
+كلمة سر التوقيع تأتي من البيئة فقط ولا تُكتب في الكود أو تُرفع إلى GitHub.
+اختياريًا يمكن تعيين `KEYSTORE` لمسار مفتاح موجود و`KEY_PASSWORD` إذا اختلفت
+كلمة سر المفتاح عن كلمة سر المخزن.
 
 الناتج: `build/rasid-alerts-1.7.14-purchase-log-pages-apk.apk`.
 ميزة 1.7.14: في صفحة «معلومات» بطاقتا دخول قابلتان للضغط بدل البطاقتين
@@ -68,7 +76,7 @@ JAVA_HOME=/path/to/jdk17 ANDROID_SDK=/path/to/android-sdk ./build.sh
 
 ## تنبيه التوقيع — مهم
 
-الـAPK المبني من هذا المشروع موقّع بمفتاح **جديد** (`recovered-signing.jks` يولّده build.sh)،
+الـAPK المبني من هذا المشروع موقّع بمفتاح **جديد** (`recovered-signing.jks` يولّده build.sh عند غيابه بكلمة سر من البيئة)،
 وليس بمفتاح الإصدار الأصلي (`CN=Rasid Alerts, O=Ali`)، لأن مفتاح التوقيع لا يوجد داخل الـAPK
 ولا يمكن استرجاعه منه. لذلك هذا الـAPK **لن يثبّت فوق النسخة الحالية مع حفظ البيانات**،
 وهو للتحقق والتجربة فقط، لا تحديث رسمي. التحديث فوق المثبت يحتاج مفتاح الإصدار الأصلي
@@ -94,3 +102,11 @@ JAVA_HOME=/path/to/jdk17 ANDROID_SDK=/path/to/android-sdk ./build.sh
 في الـAPK ولا يمكن استرجاعها منه. دالة `checkNowLocked` الضخمة أُصلحت لتبني وتحافظ على
 المنطق الظاهر، لكنها أعلى أجزاء المشروع مخاطرة وتحتاج تجربة على جهاز فعلي مقارنة بالأصلي
 قبل اعتماد أي نسخة مبنية منها كإصدار. التفاصيل في `docs/RECOVERY-NOTES.md`.
+
+## خط الأساس الحالي
+
+النسخة المثبتة عند صاحب المشروع هي 1.7.14 (versionCode 41). فرع `main`
+يحتوي أيضًا تغيير واجهة لاحقًا لم يُسلّم بعد بوصفه إصدارًا جديدًا، رغم بقاء
+رقم الإصدار في الكود 1.7.14/41. عند تجهيز أي APK لاحق من `main` يجب منحه
+رقم إصدار جديدًا واختبار رصده على إعلان حقيقي من حراج ثم تجربته على الجهاز
+قبل تسليمه بوصفه جاهزًا.
