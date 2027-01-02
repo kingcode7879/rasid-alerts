@@ -29,6 +29,14 @@ public class MonitorService extends Service {
         }
     };
     private volatile long cooldownNotifiedUntil = 0;
+    /**
+     * يزيد عند كل إيقاف صريح. فحص بدأ قبل الإيقاف يحمل الجيل القديم،
+     * فتُتجاهل نتيجته كاملة (بما فيها blocked) ولا تُحيي الرصد ولا
+     * تُجدوِل منبّهًا ولا تمس جلسة بدأت بعد الإيقاف.
+     */
+    private volatile long sessionGeneration = 0;
+    /** يجعل فحص الجلسة وتطبيق النتيجة ذريًا أمام إيقاف صريح متزامن. */
+    private final Object sessionLock = new Object();
 
     public static void start(Context context) {
         Intent intent = new Intent(context, (Class<?>) MonitorService.class);
@@ -56,19 +64,51 @@ public class MonitorService extends Service {
         monitorEngine.ensureChannels();
     }
 
+    /**
+     * بوابة النيات: ACTION_START الصريح وحده يُفعِّل الرصد (زر التشغيل،
+     * وBootReceiver بعد تحققه من أن الرصد كان مفعّلًا). بقية النيات
+     * المشروعة (ALARM/CHECK_NOW/RESCHEDULE وإعادة التشغيل اللاصقة بنية
+     * null) تستأنف فقط إن كان الرصد مفعّلًا أصلًا؛ فإن وصلت بعد إيقاف
+     * صريح فالإيقاف يفوز ولا تُحييه. أي action مجهول/فارغ يُتجاهل فلا
+     * يُفعِّل ولا يبدأ فحصًا.
+     */
     @Override // android.app.Service
     public int onStartCommand(Intent intent, int i, int i2) {
-        long j;
-        String action = intent == null ? ACTION_START : intent.getAction();
+        String action = intent == null ? null : intent.getAction();
         if (ACTION_STOP.equals(action)) {
-            this.engine.setMonitoring(false);
+            synchronized (this.sessionLock) {
+                this.sessionGeneration++;
+                this.engine.setMonitoring(false);
+            }
             AlarmReceiver.cancel(this);
             this.scheduler.shutdownNow();
             stopForeground(true);
-            stopSelf();
-            return 2;
+            // برقم البدء: إن كانت نية تشغيل أحدث في الطابور فهي التي تفوز.
+            stopSelf(i2);
+            return START_NOT_STICKY;
         }
-        this.engine.setMonitoring(true);
+        boolean explicitStart = ACTION_START.equals(action);
+        boolean stickyRestart = intent == null;
+        boolean knownAction = explicitStart || stickyRestart
+                || ACTION_CHECK_NOW.equals(action)
+                || ACTION_RESCHEDULE.equals(action)
+                || ACTION_ALARM.equals(action);
+        if (!knownAction) {
+            if (this.engine.isMonitoring() && this.scheduler.isPeriodicActive()) {
+                // خدمة عاملة أصلًا: تجاهل النية الغريبة دون كسر الرصد.
+                return START_STICKY;
+            }
+            stopWithoutEnabling(i2);
+            return START_NOT_STICKY;
+        }
+        if (explicitStart) {
+            this.engine.setMonitoring(true);
+        } else if (!this.engine.isMonitoring()) {
+            // منبّه/فحص/إعادة جدولة/إحياء لاصق وصل بعد إيقاف صريح.
+            stopWithoutEnabling(i2);
+            return START_NOT_STICKY;
+        }
+        long j;
         long jCurrentTimeMillis = System.currentTimeMillis();
         long jBlockedUntil = this.engine.blockedUntil();
         if (ACTION_CHECK_NOW.equals(action)) {
@@ -81,7 +121,7 @@ public class MonitorService extends Service {
                 this.scheduler.startPeriodic(this.checkTask, 0L, this.engine.intervalMinutes(), TimeUnit.MINUTES);
             }
             AlarmReceiver.schedule(this);
-            return 1;
+            return START_STICKY;
         }
         if (ACTION_RESCHEDULE.equals(action)) {
             int iIntervalMinutes = this.engine.intervalMinutes();
@@ -96,35 +136,59 @@ public class MonitorService extends Service {
             }
             this.scheduler.startPeriodic(this.checkTask, j, iIntervalMinutes * 60000, TimeUnit.MILLISECONDS);
             AlarmReceiver.schedule(this);
-            return 1;
+            return START_STICKY;
         }
-        if (!ACTION_ALARM.equals(action)) {
+        if (explicitStart || stickyRestart) {
             if (jBlockedUntil <= jCurrentTimeMillis) {
                 startForegroundWith(buildStatusNotification("يبدأ الفحص الآن…"));
                 this.scheduler.startPeriodic(this.checkTask, 0L, this.engine.intervalMinutes(), TimeUnit.MINUTES);
                 AlarmReceiver.schedule(this);
-                return 1;
+                return START_STICKY;
             }
             this.scheduler.stopPeriodic();
             startForegroundWith(buildStatusNotification(cooldownStatus(jBlockedUntil)));
             AlarmReceiver.scheduleIn(this, (jBlockedUntil - jCurrentTimeMillis) + 1000);
-            return 1;
+            return START_STICKY;
         }
+        // ACTION_ALARM: watchdog الإحياء.
         if (jBlockedUntil > jCurrentTimeMillis) {
             this.scheduler.stopPeriodic();
             startForegroundWith(buildStatusNotification(cooldownStatus(jBlockedUntil)));
             AlarmReceiver.scheduleIn(this, (jBlockedUntil - jCurrentTimeMillis) + 1000);
-            return 1;
+            return START_STICKY;
         }
         long j2 = this.engine.prefs().getLong(MonitorEngine.KEY_LAST_SUCCESS, this.engine.prefs().getLong(MonitorEngine.KEY_LAST_CHECK, 0L));
         startForegroundWith(buildStatusNotification("يبدأ الفحص الآن…"));
-        if (this.scheduler.isPeriodicActive() && j2 > 0 && jCurrentTimeMillis - j2 < 60000) {
+        if (this.scheduler.restartPeriodicIfStuck(this.checkTask, this.engine.intervalMinutes(), TimeUnit.MINUTES, jCurrentTimeMillis)) {
+            // خيط عالق فوق العتبة: قوطع واستُبدل منفّذه وبدأ فحص جديد فورًا.
+            MonitorEngine.interruptIfStuck(jCurrentTimeMillis);
+            AlarmReceiver.schedule(this);
+        } else if (this.scheduler.isBusy() && this.scheduler.isPeriodicActive()) {
+            // فحص طبيعي جارٍ ضمن العتبة: لا مقاطعة ولا فحص مكرر في الطابور.
+            AlarmReceiver.schedule(this);
+        } else if (this.scheduler.isPeriodicActive() && j2 > 0 && jCurrentTimeMillis - j2 < 60000) {
             AlarmReceiver.schedule(this);
         } else {
             this.scheduler.startPeriodic(this.checkTask, 0L, this.engine.intervalMinutes(), TimeUnit.MINUTES);
             AlarmReceiver.schedule(this);
         }
-        return 1;
+        return START_STICKY;
+    }
+
+    /**
+     * إيقاف ذاتي دون تفعيل الرصد ودون لمس المنبّه. الظهور الوجيز في
+     * المقدمة وفاء بالتزام startForegroundService إن بدئت الخدمة به،
+     * حتى لا ينهار التطبيق بخطأ عدم بدء المقدمة في الوقت المحدد.
+     */
+    private void stopWithoutEnabling(int startId) {
+        startForegroundWith(buildStatusNotification(
+                this.engine.isMonitoring() ? "الرصد مفعّل" : "الرصد متوقف"));
+        stopForeground(true);
+        stopSelf(startId);
+    }
+
+    private boolean isCurrentSession(long generation) {
+        return generation == this.sessionGeneration && this.engine.isMonitoring();
     }
 
     private String cooldownStatus(long j) {
@@ -133,6 +197,10 @@ public class MonitorService extends Service {
 
     /* JADX INFO: Access modifiers changed from: private */
     private void doCheck() {
+        long generation = this.sessionGeneration;
+        if (!isCurrentSession(generation)) {
+            return;
+        }
         try {
             VaultStore.cleanupExpired(getFilesDir(), System.currentTimeMillis());
         } catch (Exception e) {
@@ -146,10 +214,31 @@ public class MonitorService extends Service {
                 wakeLock.acquire(120000L);
             }
             MonitorEngine.Result resultCheckNow = this.engine.checkNow();
+            applyResult(resultCheckNow, generation);
+        } catch (Throwable e2) {
+            // Error أيضًا: يُسجَّل ويُجدوَل الإحياء بدل قتل الدورية بصمت،
+            // والمجدول نفسه شبكة أمان أخيرة إن فشل هذا المسار.
+            applyFailure(e2, generation);
+        } finally {
+            if (wakeLock != null && wakeLock.isHeld()) {
+                wakeLock.release();
+            }
+        }
+    }
+
+
+    /**
+     * تطبيق نتيجة الفحص تحت sessionLock: إما يسبق الإيقاف الصريح فيُلغيه
+     * الإيقاف بعده كاملًا (إلغاء منبّه + إيقاف مجدول)، أو يليه فيرى جيلًا
+     * قديمًا ويُتجاهل كاملًا بما فيه blocked.
+     */
+    private void applyResult(MonitorEngine.Result resultCheckNow, long generation) {
+        synchronized (this.sessionLock) {
+            if (!isCurrentSession(generation)) {
+                return;
+            }
             if (Thread.currentThread().isInterrupted()) {
-                if (this.engine.isMonitoring()) {
-                    AlarmReceiver.schedule(this);
-                }
+                AlarmReceiver.schedule(this);
                 return;
             }
             if (resultCheckNow.skippedBusy) {
@@ -168,7 +257,8 @@ public class MonitorService extends Service {
                 return;
             }
             long jBlockedUntil = resultCheckNow.cooldownUntil > 0 ? resultCheckNow.cooldownUntil : this.engine.blockedUntil();
-            this.engine.setMonitoring(true);
+            // لا setMonitoring(true) هنا: الرصد مفعّل أصلًا في جلسة حالية،
+            // وإعادة التفعيل كانت تُلغي إيقافًا صريحًا حدث أثناء الفحص.
             this.scheduler.stopPeriodic();
             String strCooldownStatus = cooldownStatus(jBlockedUntil);
             updateStatus(strCooldownStatus);
@@ -177,18 +267,21 @@ public class MonitorService extends Service {
                 this.cooldownNotifiedUntil = jBlockedUntil;
                 this.engine.notifyStopped(strCooldownStatus);
             }
-        } catch (Exception e2) {
+        }
+    }
+
+    private void applyFailure(Throwable e2, long generation) {
+        synchronized (this.sessionLock) {
+            if (!isCurrentSession(generation)) {
+                return;
+            }
             if (!Thread.currentThread().isInterrupted() && !MonitorEngine.isInterruption(e2)) {
                 String str = "تعذّر إكمال الفحص: " + ((e2.getMessage() == null || e2.getMessage().isEmpty()) ? e2.getClass().getSimpleName() : e2.getMessage());
                 this.engine.prefs().edit().putString(MonitorEngine.KEY_LAST_ERROR, str).commit();
                 updateStatus(str);
                 AlarmReceiver.schedule(this);
-            } else if (this.engine.isMonitoring()) {
+            } else {
                 AlarmReceiver.schedule(this);
-            }
-        } finally {
-            if (wakeLock != null && wakeLock.isHeld()) {
-                wakeLock.release();
             }
         }
     }

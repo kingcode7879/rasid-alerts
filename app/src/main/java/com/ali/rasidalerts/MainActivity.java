@@ -2546,7 +2546,7 @@ public class MainActivity extends Activity {
                 connection.setInstanceFollowRedirects(false);
                 connection.setConnectTimeout(8000);
                 connection.setReadTimeout(10000);
-                connection.setRequestProperty("User-Agent", "RasidAlerts/" + AppVersion.label(this));
+                connection.setRequestProperty("User-Agent", UrlPolicy.asciiUserAgent(AppVersion.versionName(this)));
                 int responseCode = connection.getResponseCode();
                 if (responseCode == 301 || responseCode == 302 || responseCode == 303
                         || responseCode == 307 || responseCode == 308) {

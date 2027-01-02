@@ -10,6 +10,23 @@ public final class UrlPolicy {
     private UrlPolicy() {
     }
 
+    /** ASCII-only User-Agent; never use the localized display label in a header. */
+    public static String asciiUserAgent(String versionName) {
+        String version = versionName == null ? "" : versionName.trim();
+        StringBuilder safe = new StringBuilder();
+        for (int i = 0; i < version.length() && safe.length() < 32; i++) {
+            char c = version.charAt(i);
+            if ((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+                    || c == '.' || c == '-' || c == '_' || c == '+') {
+                safe.append(c);
+            }
+        }
+        if (safe.length() == 0) {
+            safe.append("unknown");
+        }
+        return "RasidAlerts/" + safe + " (Android; personal listing monitor)";
+    }
+
     private static final class Parts {
         String host;
         String path;

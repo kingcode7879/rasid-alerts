@@ -224,6 +224,7 @@ public final class SellerMessage {
                 if (i != 0) {
                     int i2 = i - 1;
                     if (strArrSplit[i2].equals("شبه") || strArrSplit[i2].equals("كانه") || strArrSplit[i2].equals("كانها") || strArrSplit[i2].equals("يد") || strArrSplit[i2].equals("يده") || strArrSplit[i2].equals("سماعه") || strArrSplit[i2].equals("شريط")) {
+                        continue;
                     }
                 }
                 return true;

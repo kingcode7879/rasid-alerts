@@ -38,16 +38,36 @@ public final class NotificationPolicy {
     }
 
     /**
-     * مهلة اختفاء الإشعار تلقائيًا عند تجاوز الإعلان ساعتين، دون فحص إضافي.
+     * مهلة حدّ الساعتين: عمر الإعلان بالدقائق الكاملة، فعمر 120 عند الرصد
+     * يعني أنه على الحدّ تمامًا. دقيقة واحدة موجبة صغيرة حتى لا يبقى
+     * الإشعار بلا مهلة أبدًا (صفر عند المستدعي = لا setTimeoutAfter)،
+     * ودون أن يتجاوز عمليًا حدّ الساعتين بأكثر من دقة قياس العمر نفسه.
+     */
+    public static final long BOUNDARY_TIMEOUT_MS = 60000L;
+
+    /**
+     * مهلة اختفاء الإشعار تلقائيًا عند بلوغ الإعلان ساعتين، دون فحص إضافي.
      * صفر يعني عمرًا مجهولًا/منتهيًا فلا مهلة تُضبط (والمنتهي لا يُنبَّه أصلًا).
+     * عند عمر 119 تبقى دقيقة، وعند 120 بالضبط مهلة حدّ موجبة صغيرة
+     * ({@link #BOUNDARY_TIMEOUT_MS} من لحظة الرصد، تنقص بما مضى منذها)،
+     * وعند 121 صفر لأنه منتهٍ أصلًا ولا يُنبَّه.
      */
     public static long timeoutMillis(Listing listing, long now) {
-        if (listing == null || listing.ageMinutes < 0 || listing.seenAt <= 0) {
+        if (listing == null || listing.ageMinutes < 0 || listing.ageMinutes > 120
+                || listing.seenAt <= 0) {
             return 0L;
         }
-        long expiresAt = listing.seenAt
-                + (120L - listing.ageMinutes) * 60000L;
-        return Math.max(0L, expiresAt - now);
+        long remaining = listing.seenAt
+                + (120L - listing.ageMinutes) * 60000L - now;
+        if (remaining > 0) {
+            return remaining;
+        }
+        if (listing.ageMinutes == 120 && remaining > -BOUNDARY_TIMEOUT_MS) {
+            // على الحدّ: مهلة موجبة صغيرة من الرصد، لا من الآن إن تأخر
+            // الإرسال؛ وبعد انقضائها صفر فلا يُحيا إشعار قديم بمهلة جديدة.
+            return remaining + BOUNDARY_TIMEOUT_MS;
+        }
+        return 0L;
     }
 
     /** هل الإعلان المغلق/المحذوف هو نفسه الظاهر في الإشعار الواحد؟ */
