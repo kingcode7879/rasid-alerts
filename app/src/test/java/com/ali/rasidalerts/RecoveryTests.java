@@ -864,11 +864,11 @@ public final class RecoveryTests {
                             && main714.contains("يستبعد تلقائيًا الملحقات والمنتجات الجانبية")
                             && main714.contains("ساعتان أو أقل")
                             && main714.contains("آخر 5 إعلانات"));
-            check("version is 1.7.14 code 41 with apk.apk output",
-                    gradle714.contains("versionCode 41")
-                            && gradle714.contains("versionName '1.7.14'")
-                            && build714.contains("--version-code 41 --version-name 1.7.14")
-                            && build714.contains("rasid-alerts-1.7.14-purchase-log-pages-apk.apk"));
+            check("version is 1.7.16 code 43 with apk.apk output",
+                    gradle714.contains("versionCode 43")
+                            && gradle714.contains("versionName '1.7.16'")
+                            && build714.contains("--version-code 43 --version-name 1.7.16")
+                            && build714.contains("rasid-alerts-1.7.16-old-ui-message-apk.apk"));
         } catch (Exception e) {
             check("1.7.14 source checks readable", false);
         }

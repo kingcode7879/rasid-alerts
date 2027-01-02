@@ -25,11 +25,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.DocumentsContract;
 import android.provider.MediaStore;
-import android.text.TextUtils;
-import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
-import android.view.Window;
 import android.widget.AbsListView;
 import android.widget.BaseAdapter;
 import android.widget.Button;
@@ -70,11 +67,6 @@ public class PrivateVaultActivity extends Activity {
     private GridView grid;
     private UiTheme.Palette palette;
     private TextView statusText;
-    private TextView summaryCount;
-    private TextView summarySize;
-    private TextView summaryExpiry;
-    private TextView summarySub;
-    private LinearLayout emptyCard;
     private final List<VaultStore.Entry> images = new ArrayList();
     private final Map<String, Bitmap> thumbCache = new HashMap();
     private final Handler uiHandler = new Handler(Looper.getMainLooper());
@@ -91,26 +83,9 @@ public class PrivateVaultActivity extends Activity {
     protected void onCreate(Bundle bundle) {
         super.onCreate(bundle);
         getWindow().addFlags(8192);
-        this.palette = UiTheme.of(getSharedPreferences(MonitorEngine.PREFS, 0).getBoolean(UiTheme.KEY_DARK_MODE, UiTheme.DEFAULT_DARK));
-        applyWindowBars();
+        this.palette = UiTheme.of(getSharedPreferences(MonitorEngine.PREFS, 0).getBoolean(UiTheme.KEY_DARK_MODE, false));
         setContentView(buildUi());
         reloadImages();
-    }
-
-    private void applyWindowBars() {
-        Window window = getWindow();
-        if (window == null) {
-            return;
-        }
-        window.setStatusBarColor(this.palette.bg);
-        window.setNavigationBarColor(this.palette.bg);
-        int vis = window.getDecorView().getSystemUiVisibility();
-        if (UiTheme.luminance(this.palette.bg) < 128) {
-            vis = vis & (-8193) & (-17);
-        } else {
-            vis = vis | 8192 | 16;
-        }
-        window.getDecorView().setSystemUiVisibility(vis);
     }
 
     @Override // android.app.Activity
@@ -146,25 +121,12 @@ public class PrivateVaultActivity extends Activity {
         linearLayout.setOrientation(1);
         linearLayout.setLayoutDirection(1);
         linearLayout.setPadding(dp(16), dp(20), dp(16), dp(16));
-
-        /* رأس الصفحة: العنوان + سطر توضيحي + زر إغلاق دائري */
         LinearLayout linearLayout2 = new LinearLayout(this);
         linearLayout2.setOrientation(0);
         linearLayout2.setLayoutDirection(1);
         linearLayout2.setGravity(16);
-        LinearLayout titleBox = new LinearLayout(this);
-        titleBox.setOrientation(1);
-        titleBox.setLayoutDirection(1);
-        titleBox.addView(text("واجهة المطور", 24, this.palette.text, true), matchWrap());
-        TextView subtitle = text("صورك المحفوظة داخل التطبيق فقط", 13, this.palette.muted, false);
-        subtitle.setPadding(0, dp(2), 0, 0);
-        titleBox.addView(subtitle, matchWrap());
-        linearLayout2.addView(titleBox, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        Button button = button("إغلاق", this.palette.field, this.palette.text);
-        button.setTextSize(13.0f);
-        button.setPadding(dp(16), dp(8), dp(16), dp(8));
-        button.setMinHeight(0);
-        button.setMinimumHeight(0);
+        linearLayout2.addView(text("واجهة المطور", 24, this.palette.text, true), new LinearLayout.LayoutParams(0, -2, 1.0f));
+        Button button = button("إغلاق", this.palette.accent2, this.palette.text);
         button.setOnClickListener(new View.OnClickListener() { // from class: com.ali.rasidalerts.PrivateVaultActivity.1
             @Override // android.view.View.OnClickListener
             public void onClick(View view) {
@@ -173,60 +135,16 @@ public class PrivateVaultActivity extends Activity {
         });
         linearLayout2.addView(button, new LinearLayout.LayoutParams(-2, -2));
         linearLayout.addView(linearLayout2, matchWrap());
-
-        /* بطاقة الملخص الزرقاء (بيانات حقيقية من VaultStore) */
-        LinearLayout summary = new LinearLayout(this);
-        summary.setOrientation(1);
-        summary.setLayoutDirection(1);
-        summary.setPadding(dp(18), dp(16), dp(18), dp(16));
-        GradientDrawable summaryBg = new GradientDrawable(GradientDrawable.Orientation.TL_BR, new int[]{this.palette.accentDeep, this.palette.accent});
-        summaryBg.setCornerRadius(dp(UiTheme.RADIUS_CARD));
-        summary.setBackground(summaryBg);
-        summary.addView(text("الصور المحفوظة", 12, -1, false), matchWrap());
-        TextView textViewCount = text("0 صورة", 30, -1, true);
-        this.summaryCount = textViewCount;
-        textViewCount.setPadding(0, dp(4), 0, 0);
-        summary.addView(this.summaryCount, matchWrap());
-        TextView textViewSub = text("تبقى هنا أسبوعًا واحدًا ثم تنحذف نهائيًا", 12, -1, false);
-        this.summarySub = textViewSub;
-        textViewSub.setAlpha(0.85f);
-        textViewSub.setPadding(0, dp(4), 0, 0);
-        summary.addView(this.summarySub, matchWrap());
-        LinearLayout.LayoutParams summaryLp = matchWrap();
-        summaryLp.topMargin = dp(16);
-        linearLayout.addView(summary, summaryLp);
-
-        /* بطاقتا إحصاء: الحجم وأقرب انتهاء */
-        LinearLayout stats = new LinearLayout(this);
-        stats.setOrientation(0);
-        stats.setLayoutDirection(1);
-        LinearLayout stat1 = statCard("الحجم", this.summarySize = text("—", 17, this.palette.text, true));
-        stats.addView(stat1, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        LinearLayout stat2 = statCard("أقرب انتهاء", this.summaryExpiry = text("—", 17, this.palette.cyan, true));
-        LinearLayout.LayoutParams stat2Lp = new LinearLayout.LayoutParams(0, -2, 1.0f);
-        stat2Lp.setMarginStart(dp(10));
-        stats.addView(stat2, stat2Lp);
-        LinearLayout.LayoutParams statsLp = matchWrap();
-        statsLp.topMargin = dp(10);
-        linearLayout.addView(stats, statsLp);
-
-        /* بطاقة الشرح */
-        LinearLayout noteCard = card();
-        noteCard.setPadding(dp(14), dp(12), dp(14), dp(12));
-        TextView textViewText = text("صورك هنا محفوظة داخل التطبيق فقط، ما تطلع في المعرض ولا تنرفع لأي مكان. يوم تضيف صورة من المعرض تنحذف من المعرض نهائيًا بعد ما تنحفظ هنا، والنظام بيطلب موافقتك على الحذف. كل صورة تبقى هنا أسبوعًا واحدًا ثم تنحذف نهائيًا، وزر التحميل يرجّعها للمعرض قبل انتهائها.", 13, this.palette.muted, false);
+        TextView textViewText = text("صورك هنا محفوظة داخل التطبيق فقط، ما تطلع في المعرض ولا تنرفع لأي مكان. يوم تضيف صورة من المعرض تنحذف من المعرض نهائيًا بعد ما تنحفظ هنا، والنظام بيطلب موافقتك على الحذف. كل صورة تبقى هنا أسبوعًا واحدًا ثم تنحذف نهائيًا، وزر التحميل يرجّعها للمعرض قبل انتهائها.", 14, this.palette.muted, false);
         textViewText.setLineSpacing(0.0f, 1.35f);
-        noteCard.addView(textViewText, matchWrap());
-        LinearLayout.LayoutParams noteLp = matchWrap();
-        noteLp.topMargin = dp(10);
-        linearLayout.addView(noteCard, noteLp);
-
-        /* الأزرار */
+        textViewText.setPadding(0, dp(10), 0, 0);
+        linearLayout.addView(textViewText, matchWrap());
         LinearLayout linearLayout3 = new LinearLayout(this);
         linearLayout3.setOrientation(0);
         linearLayout3.setLayoutDirection(1);
         LinearLayout.LayoutParams layoutParamsMatchWrap = matchWrap();
-        layoutParamsMatchWrap.topMargin = dp(14);
-        Button button2 = button("إضافة صور", this.palette.accent, this.palette.onAccent);
+        layoutParamsMatchWrap.topMargin = dp(16);
+        Button button2 = button("إضافة صور", this.palette.accent, -1);
         button2.setOnClickListener(new View.OnClickListener() { // from class: com.ali.rasidalerts.PrivateVaultActivity.2
             @Override // android.view.View.OnClickListener
             public void onClick(View view) {
@@ -234,10 +152,9 @@ public class PrivateVaultActivity extends Activity {
             }
         });
         linearLayout3.addView(button2, new LinearLayout.LayoutParams(0, -2, 1.0f));
-        Button button3 = button("تحميل الكل للمعرض", this.palette.accent2, this.palette.accentText);
-        button3.setTextSize(14.0f);
+        Button button3 = button("تحميل الكل للمعرض", this.palette.accent2, this.palette.text);
         LinearLayout.LayoutParams layoutParams = new LinearLayout.LayoutParams(0, -2, 1.0f);
-        layoutParams.setMarginStart(dp(10));
+        layoutParams.setMarginStart(dp(12));
         button3.setOnClickListener(new View.OnClickListener() { // from class: com.ali.rasidalerts.PrivateVaultActivity.3
             @Override // android.view.View.OnClickListener
             public void onClick(View view) {
@@ -246,27 +163,17 @@ public class PrivateVaultActivity extends Activity {
         });
         linearLayout3.addView(button3, layoutParams);
         linearLayout.addView(linearLayout3, layoutParamsMatchWrap);
-
-        TextView textViewText2 = text("", 14, this.palette.accentText, false);
+        TextView textViewText2 = text("", 14, this.palette.muted, false);
         this.statusText = textViewText2;
         textViewText2.setLineSpacing(0.0f, 1.35f);
         this.statusText.setPadding(0, dp(12), 0, 0);
         this.statusText.setVisibility(8);
         linearLayout.addView(this.statusText, matchWrap());
-
-        /* الحالة الفارغة كبطاقة */
-        LinearLayout emptyCard = card();
-        emptyCard.setGravity(17);
-        emptyCard.setPadding(dp(16), dp(28), dp(16), dp(28));
-        this.emptyCard = emptyCard;
         TextView textViewText3 = text("ما فيه صور محفوظة بعد. اضغط «إضافة صور» واختر من المعرض.", 15, this.palette.muted, false);
         this.emptyText = textViewText3;
         textViewText3.setGravity(17);
-        emptyCard.addView(this.emptyText, matchWrap());
-        LinearLayout.LayoutParams emptyLp = matchWrap();
-        emptyLp.topMargin = dp(14);
-        linearLayout.addView(emptyCard, emptyLp);
-
+        this.emptyText.setPadding(dp(12), dp(36), dp(12), dp(12));
+        linearLayout.addView(this.emptyText, matchWrap());
         GridView gridView = new GridView(this);
         this.grid = gridView;
         gridView.setNumColumns(3);
@@ -274,28 +181,13 @@ public class PrivateVaultActivity extends Activity {
         this.grid.setVerticalSpacing(dp(10));
         this.grid.setStretchMode(2);
         this.grid.setLayoutDirection(1);
-        this.grid.setVerticalScrollBarEnabled(false);
         LinearLayout.LayoutParams layoutParams2 = new LinearLayout.LayoutParams(-1, 0, 1.0f);
-        layoutParams2.topMargin = dp(14);
+        layoutParams2.topMargin = dp(16);
         this.grid.setAdapter((ListAdapter) new ThumbAdapter());
         linearLayout.addView(this.grid, layoutParams2);
         frameLayout.addView(linearLayout, new FrameLayout.LayoutParams(-1, -1));
         frameLayout.addView(buildFullOverlay(), new FrameLayout.LayoutParams(-1, -1));
         return frameLayout;
-    }
-
-    private LinearLayout statCard(String label, TextView value) {
-        LinearLayout box = card();
-        box.setGravity(17);
-        box.setPadding(dp(12), dp(12), dp(12), dp(12));
-        TextView labelView = text(label, 12, this.palette.muted, false);
-        labelView.setGravity(17);
-        box.addView(labelView, matchWrap());
-        value.setGravity(17);
-        LinearLayout.LayoutParams lp = matchWrap();
-        lp.topMargin = dp(4);
-        box.addView(value, lp);
-        return box;
     }
 
     private View buildFullOverlay() {
@@ -311,13 +203,13 @@ public class PrivateVaultActivity extends Activity {
         this.fullBadge = badgeView();
         FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(-2, -2);
         layoutParams.gravity = 8388659;
-        layoutParams.setMargins(dp(12), dp(12), dp(12), dp(12));
+        layoutParams.setMargins(dp(10), dp(10), dp(10), dp(10));
         this.fullOverlay.addView(this.fullBadge, layoutParams);
         LinearLayout linearLayout = new LinearLayout(this);
         linearLayout.setOrientation(0);
         linearLayout.setLayoutDirection(1);
         linearLayout.setPadding(dp(16), dp(16), dp(16), dp(24));
-        Button button = button("تحميل للمعرض", this.palette.accent, this.palette.onAccent);
+        Button button = button("تحميل للمعرض", this.palette.accent, -1);
         button.setTextSize(14.0f);
         button.setOnClickListener(new View.OnClickListener() { // from class: com.ali.rasidalerts.PrivateVaultActivity.4
             @Override // android.view.View.OnClickListener
@@ -338,12 +230,12 @@ public class PrivateVaultActivity extends Activity {
             }
         });
         LinearLayout.LayoutParams layoutParams2 = new LinearLayout.LayoutParams(0, -2, 1.0f);
-        layoutParams2.setMarginStart(dp(10));
+        layoutParams2.setMarginStart(dp(12));
         linearLayout.addView(button2, layoutParams2);
-        Button button3 = button("إغلاق", this.palette.neutral, -1);
+        Button button3 = button("إغلاق", -12303292, -1);
         button3.setTextSize(14.0f);
         LinearLayout.LayoutParams layoutParams3 = new LinearLayout.LayoutParams(0, -2, 1.0f);
-        layoutParams3.setMarginStart(dp(10));
+        layoutParams3.setMarginStart(dp(12));
         button3.setOnClickListener(new View.OnClickListener() { // from class: com.ali.rasidalerts.PrivateVaultActivity.6
             @Override // android.view.View.OnClickListener
             public void onClick(View view) {
@@ -702,54 +594,13 @@ public class PrivateVaultActivity extends Activity {
 
     /* JADX INFO: Access modifiers changed from: private */
     private void reloadImages() {
-        long now = System.currentTimeMillis();
         this.images.clear();
-        this.images.addAll(VaultStore.loadActive(getFilesDir(), now));
-        boolean empty = this.images.isEmpty();
-        this.emptyText.setVisibility(empty ? 0 : 8);
-        this.emptyCard.setVisibility(empty ? 0 : 8);
-        this.grid.setVisibility(empty ? 8 : 0);
-        updateSummary(now);
+        this.images.addAll(VaultStore.loadActive(getFilesDir(), System.currentTimeMillis()));
+        this.emptyText.setVisibility(this.images.isEmpty() ? 0 : 8);
+        this.grid.setVisibility(this.images.isEmpty() ? 8 : 0);
         if (this.grid.getAdapter() != null) {
             ((BaseAdapter) this.grid.getAdapter()).notifyDataSetChanged();
         }
-    }
-
-    private void updateSummary(long now) {
-        if (this.summaryCount == null) {
-            return;
-        }
-        int count = this.images.size();
-        long totalBytes = 0;
-        long earliest = Long.MAX_VALUE;
-        for (int i = 0; i < count; i++) {
-            VaultStore.Entry entry = this.images.get(i);
-            totalBytes += entry.size;
-            if (entry.savedAt < earliest) {
-                earliest = entry.savedAt;
-            }
-        }
-        this.summaryCount.setText(count + (count == 1 ? " صورة" : " صور"));
-        if (count == 0) {
-            this.summarySize.setText("—");
-            this.summaryExpiry.setText("—");
-            this.summarySub.setText("تبقى هنا أسبوعًا واحدًا ثم تنحذف نهائيًا");
-            return;
-        }
-        this.summarySize.setText(formatSize(totalBytes));
-        String expiry = VaultLogic.remainingLabel(earliest, now);
-        this.summaryExpiry.setText(TextUtils.isEmpty(expiry) ? "—" : expiry);
-        this.summarySub.setText("تبقى هنا أسبوعًا واحدًا ثم تنحذف نهائيًا");
-    }
-
-    private static String formatSize(long bytes) {
-        if (bytes < 1024) {
-            return bytes + " بايت";
-        }
-        if (bytes < 1048576) {
-            return (bytes / 1024) + " ك.ب";
-        }
-        return String.format(Locale.US, "%.1f", bytes / 1048576.0) + " م.ب";
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -989,9 +840,6 @@ public class PrivateVaultActivity extends Activity {
                 frameLayout = new FrameLayout(PrivateVaultActivity.this);
                 int iM2dp = PrivateVaultActivity.this.dp(104);
                 frameLayout.setLayoutParams(new AbsListView.LayoutParams(iM2dp, iM2dp));
-                frameLayout.setBackground(PrivateVaultActivity.this.rounded(PrivateVaultActivity.this.palette.card, 12, PrivateVaultActivity.this.palette.stroke));
-                frameLayout.setClipToOutline(true);
-                frameLayout.setPadding(PrivateVaultActivity.this.dp(1), PrivateVaultActivity.this.dp(1), PrivateVaultActivity.this.dp(1), PrivateVaultActivity.this.dp(1));
                 imageView = new ImageView(PrivateVaultActivity.this);
                 imageView.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 imageView.setBackgroundColor(PrivateVaultActivity.this.palette.field);
@@ -999,14 +847,12 @@ public class PrivateVaultActivity extends Activity {
                 textViewBadgeView = PrivateVaultActivity.this.badgeView();
                 FrameLayout.LayoutParams layoutParams = new FrameLayout.LayoutParams(-2, -2);
                 layoutParams.gravity = 8388659;
-                layoutParams.setMargins(PrivateVaultActivity.this.dp(5), PrivateVaultActivity.this.dp(5), PrivateVaultActivity.this.dp(5), PrivateVaultActivity.this.dp(5));
+                layoutParams.setMargins(PrivateVaultActivity.this.dp(4), PrivateVaultActivity.this.dp(4), PrivateVaultActivity.this.dp(4), PrivateVaultActivity.this.dp(4));
                 frameLayout.addView(textViewBadgeView, layoutParams);
             }
             final VaultStore.Entry entry = (VaultStore.Entry) PrivateVaultActivity.this.images.get(i);
             final File file = entry.file;
-            String remaining = VaultLogic.remainingLabel(entry.savedAt, System.currentTimeMillis());
-            textViewBadgeView.setText(remaining);
-            textViewBadgeView.setVisibility(TextUtils.isEmpty(remaining) ? 8 : 0);
+            textViewBadgeView.setText(VaultLogic.remainingLabel(entry.savedAt, System.currentTimeMillis()));
             imageView.setTag(file.getAbsolutePath());
             imageView.setContentDescription("صورة محفوظة");
             Bitmap bitmap = (Bitmap) PrivateVaultActivity.this.thumbCache.get(file.getAbsolutePath());
@@ -1063,37 +909,14 @@ public class PrivateVaultActivity extends Activity {
     private TextView badgeView() {
         TextView textView = new TextView(this);
         textView.setTextSize(10.0f);
-        textView.setTextColor(this.palette.cyan);
-        textView.setTypeface(Typeface.DEFAULT_BOLD);
-        textView.setPadding(dp(6), dp(2), dp(6), dp(2));
+        textView.setTextColor(-1);
+        textView.setPadding(dp(5), dp(1), dp(5), dp(1));
         GradientDrawable gradientDrawable = new GradientDrawable();
-        int field = this.palette.field;
-        gradientDrawable.setColor(Color.argb(225, Color.red(field), Color.green(field), Color.blue(field)));
-        gradientDrawable.setStroke(dp(1), this.palette.stroke);
+        gradientDrawable.setColor(Color.argb(110, 0, 0, 0));
         gradientDrawable.setCornerRadius(dp(8));
         textView.setBackground(gradientDrawable);
         textView.setLayoutDirection(1);
         return textView;
-    }
-
-    private GradientDrawable rounded(int color, int radiusDp, int strokeColor) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setShape(GradientDrawable.RECTANGLE);
-        drawable.setColor(color);
-        drawable.setCornerRadius(dp(radiusDp));
-        if (strokeColor != 0) {
-            drawable.setStroke(dp(1), strokeColor);
-        }
-        return drawable;
-    }
-
-    private LinearLayout card() {
-        LinearLayout layout = new LinearLayout(this);
-        layout.setOrientation(1);
-        layout.setLayoutDirection(1);
-        layout.setBackground(rounded(this.palette.card, UiTheme.RADIUS_CARD, this.palette.stroke));
-        layout.setPadding(dp(16), dp(14), dp(16), dp(14));
-        return layout;
     }
 
     /* JADX INFO: Access modifiers changed from: private */
@@ -1117,21 +940,14 @@ public class PrivateVaultActivity extends Activity {
     private Button button(String str, int i, int i2) {
         Button button = new Button(this);
         button.setText(str);
-        button.setTextSize(15.0f);
+        button.setTextSize(16.0f);
         button.setTextColor(i2);
-        button.setAllCaps(false);
         button.setTypeface(Typeface.DEFAULT_BOLD);
-        button.setGravity(Gravity.CENTER);
-        button.setMinHeight(dp(46));
-        button.setMinimumHeight(dp(46));
         GradientDrawable gradientDrawable = new GradientDrawable();
         gradientDrawable.setColor(i);
-        gradientDrawable.setCornerRadius(dp(UiTheme.RADIUS_BUTTON));
-        if (i == this.palette.accent2) {
-            gradientDrawable.setStroke(dp(1), this.palette.stroke);
-        }
+        gradientDrawable.setCornerRadius(dp(16));
         button.setBackground(gradientDrawable);
-        button.setPadding(dp(14), dp(11), dp(14), dp(11));
+        button.setPadding(dp(18), dp(12), dp(18), dp(12));
         return button;
     }
 
