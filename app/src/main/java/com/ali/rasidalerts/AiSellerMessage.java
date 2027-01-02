@@ -292,21 +292,24 @@ public final class AiSellerMessage {
         }
         facts.availabilityMentioned = ((Boolean) obj2).booleanValue();
         Object obj3 = map.get("defects");
-        if (obj3 instanceof List) {
-            List list = (List) obj3;
-            if (list.size() <= 6) {
+        if (obj3 == null || obj3 instanceof List) {
+            if (obj3 instanceof List) {
+                List list = (List) obj3;
                 String[] strArr = {"controller", "heat", "noise", "scratch", "port", "other"};
+                int examined = 0;
                 for (Object obj4 : list) {
+                    if (++examined > 64 || facts.defects.size() >= 6) {
+                        break;
+                    }
                     if (obj4 instanceof String) {
-                        String str2 = (String) obj4;
-                        if (contains(strArr, str2)) {
-                            if (!facts.defects.contains(obj4)) {
-                                facts.defects.add(str2);
-                            }
+                        String str2 = ((String) obj4).trim();
+                        if (contains(strArr, str2) && !facts.defects.contains(str2)) {
+                            facts.defects.add(str2);
                         }
                     }
-                    return null;
                 }
+            }
+            {
                 Object obj5 = map.get("defectNote");
                 if (obj5 != null && !(obj5 instanceof String)) {
                     return null;

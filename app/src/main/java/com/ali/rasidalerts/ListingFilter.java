@@ -482,12 +482,19 @@ public final class ListingFilter {
     }
 
     private static boolean deviceEvidence(String[] tokens, int from, int to, List<int[]> accessorySpans) {
+        return deviceEvidence(tokens, from, to, accessorySpans, true);
+    }
+
+    // editionCounts=false: الإصدار وحده (سليم/فات/برو) لا يثبت بيع الجهاز؛
+    // «سوني 5 سليم سماعة» سماعة للسليم، لا جهاز مع سماعة.
+    private static boolean deviceEvidence(String[] tokens, int from, int to, List<int[]> accessorySpans,
+                                          boolean editionCounts) {
         for (int i = Math.max(0, from); i < Math.min(tokens.length, to); i++) {
             if (insideSpans(accessorySpans, i)) continue;
             String t = tokens[i];
             if ("جهاز".equals(t) || "كونسول".equals(t) || "console".equals(t)
-                    || "فات".equals(t) || "سليم".equals(t) || "برو".equals(t)
-                    || "fat".equals(t) || "slim".equals(t) || "pro".equals(t)
+                    || (editionCounts && ("فات".equals(t) || "سليم".equals(t) || "برو".equals(t)
+                    || "fat".equals(t) || "slim".equals(t) || "pro".equals(t)))
                     || "مدخل".equals(t) || "ديجيتال".equals(t) || "رقمي".equals(t) || "سيدي".equals(t)
                     || "اقراص".equals(t) || "مع".equals(t) || "معه".equals(t) || "معاه".equals(t)
                     || "وياه".equals(t) || "شامل".equals(t) || "يشمل".equals(t) || "اغراض".equals(t)
@@ -542,6 +549,57 @@ public final class ListingFilter {
                 "يركب", "يدعم", "compatible", "for");
     }
 
+    // باقة جهاز تُذكر ملحقاتها بعد الجهاز دون «مع»: «سوني 5 سليم يدين وسماعة»،
+    // «سوني 5 فات يد وسماعة»، «سوني 5 سليم يد وحدة»، «سوني 5 نظيف يدين».
+    // ضيقة عمدًا: جهاز PS5 أولًا، ثم إصدار/نظيف، ثم يدٌ بصيغة تدل على محتوى
+    // باقة (يدين، أو يد وحدة، أو يد يتبعها ملحق آخر). فلا تُنقذ «يد سوني 5»
+    // ولا «سوني 5 يد» ولا سماعة/M.2/USB hub وحدها، ولا ما فيه «فقط»/توافق/ملحقات عامة.
+    private static boolean consoleFirstControllerBundle(String[] tokens, List<int[]> spans, String rawText) {
+        int[] ps5 = consoleSpan(tokens, true);
+        if (ps5[0] < 0 || spans.isEmpty()) {
+            return false;
+        }
+        int[] first = spans.get(0);
+        if (first[0] < ps5[1]) {
+            return false;
+        }
+        boolean qualifier = containsToken(tokens, ps5[1], first[0],
+                "سليم", "فات", "برو", "slim", "fat", "pro", "نظيف", "نضيف");
+        if (!qualifier) {
+            return false;
+        }
+        String head = tokens[first[0]];
+        boolean controller = containsToken(tokens, first[0], first[0] + 1,
+                "يد", "يدين", "يدتين", "ايادي", "ايدي", "كنترول", "كنترولر",
+                "controller", "controllers", "dualsense")
+                || (("جهاز".equals(head) || "وحده".equals(head))
+                        && tokenEquals(tokens, first[0] + 1, "تحكم"));
+        if (!controller) {
+            return false;
+        }
+        boolean plural = containsToken(tokens, first[0], first[0] + 1, "يدين", "يدتين", "ايادي");
+        boolean quantityAfter = first[1] < tokens.length
+                && containsToken(tokens, first[1], first[1] + 1,
+                        "وحده", "واحده", "واحد", "اضافيه", "اضافي");
+        if (!plural && !quantityAfter && spans.size() < 2) {
+            return false;
+        }
+        if (compatibilityMarker(rawText, tokens)) {
+            return false;
+        }
+        for (int[] span : spans) {
+            if (containsToken(tokens, span[0], span[1],
+                    "ملحق", "ملحقات", "اكسسوار", "اكسسوارات", "accessory", "accessories")) {
+                return false;
+            }
+            if (span[1] < tokens.length
+                    && containsToken(tokens, span[1], span[1] + 1, "فقط", "only")) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public static boolean isAccessoryOnlyTitle(String title) {
         if (title == null || title.trim().isEmpty()) return false;
         String[] tokens = canonicalTokens(title);
@@ -568,7 +626,10 @@ public final class ListingFilter {
             return true;
         }
         // الملحق بعد PS5: يبقى فقط إن دلّ ما بينهما/قبله على بيع جهاز أو باقة معه.
-        if (deviceEvidence(tokens, 0, first[0], spans)) return false;
+        // الإصدار وحده لا يكفي («سوني 5 سليم سماعة» ملحق)، وباقة اليد بعد الإصدار
+        // تمر بقاعدة consoleFirstControllerBundle الضيقة.
+        if (deviceEvidence(tokens, 0, first[0], spans, false)) return false;
+        if (consoleFirstControllerBundle(tokens, spans, title)) return false;
         if (containsToken(tokens, 0, console[0], "مجموعه", "باقه", "طقم", "كومبو", "bundle", "set")
                 && !genericAccessoryHead) {
             return false;
@@ -606,6 +667,7 @@ public final class ListingFilter {
             }
         }
         if (descriptionDeviceEvidence(tokens, spans, description)) return false;
+        if (consoleFirstControllerBundle(tokens, spans, description)) return false;
         for (int[] span : spans) {
             // «يد وحده» تعني يدًا واحدة مع الجهاز، لا «اليد وحدها»؛ فلا تُستخدم وحده هنا.
             if (span[1] < tokens.length && containsToken(tokens, span[1], span[1] + 1, "فقط", "only")) {

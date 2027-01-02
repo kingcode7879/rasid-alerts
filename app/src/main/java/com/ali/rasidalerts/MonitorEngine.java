@@ -26,6 +26,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -121,7 +122,13 @@ public class MonitorEngine {
     private volatile String storageWarning = "";
     private static final Object STORAGE_LOCK = new Object();
     private static final ReentrantLock CHECK_LOCK = new ReentrantLock();
-    private static final Set<String> CORRUPT_REPORTED = new HashSet();
+    // حالة البيانات التالفة كلها تحت STORAGE_LOCK فقط (لا قفل ثانٍ أبدًا):
+    // ترتيب CORRUPT_REPORTED ثم STORAGE_LOCK كان يفتح deadlock مع من يمسك
+    // STORAGE_LOCK ثم يقرأ JSON تالفًا فيطلب القفل الآخر.
+    private static final Set<String> CORRUPT_REPORTED = new HashSet<String>();
+    private static final Set<String> CORRUPT_UNBACKED_KEYS = new HashSet<String>();
+    private static final Map<String, Long> CORRUPT_LAST_ATTEMPT_MS =
+            new HashMap<String, Long>();
 
     public static class Result {
         public int fetched = 0;
@@ -144,12 +151,7 @@ public class MonitorEngine {
     }
 
     private String userAgent() {
-        String strVersionName = AppVersion.versionName(this.context);
-        StringBuilder sbAppend = new StringBuilder().append("RasidAlerts/");
-        if (strVersionName.isEmpty()) {
-            strVersionName = "unknown";
-        }
-        return sbAppend.append(strVersionName).append(" (Android; personal listing monitor)").toString();
+        return UrlPolicy.asciiUserAgent(AppVersion.versionName(this.context));
     }
 
     public SharedPreferences prefs() {
@@ -975,6 +977,15 @@ public class MonitorEngine {
             }
         }
         filterDuplicateReposts(linkedHashMap, result, jCurrentTimeMillis, j);
+        // وصف جُلب متأخرًا داخل فلترة إعادة النشر قد يثبت أن المرشح ملحق
+        // فقط: إعادة فحص أخيرة قبل matched فلا يدخل القائمة ولا الإشعار
+        // ولا overflow (المشتق من matched) ولا يأخذ مكانًا من آخر 5.
+        Iterator<Listing> lateAccessoryIterator = linkedHashMap.values().iterator();
+        while (lateAccessoryIterator.hasNext()) {
+            if (ListingFilter.isAccessoryOnlyListing(lateAccessoryIterator.next())) {
+                lateAccessoryIterator.remove();
+            }
+        }
         result.matchedListings.addAll(linkedHashMap.values());
         result.matched = linkedHashMap.size();
         ArrayList<Listing> arrayList3 = new ArrayList<Listing>();
@@ -1136,7 +1147,11 @@ public class MonitorEngine {
                     hashSet3 = hashSet5;
                 }
                 SharedPreferences sharedPreferencesPrefs = prefs();
-                SharedPreferences.Editor editorRemove = sharedPreferencesPrefs.edit().putString(KEY_NOTIFIED_AT, notifiedAtToJson(map8)).putString(KEY_CLASSIFICATIONS, jSONObject17.toString()).putString(KEY_DESCRIPTION_ATTEMPTS, jSONObject15.toString()).putInt(KEY_ZERO_STREAK, i23).remove(KEY_SEEN).remove(KEY_NOTIFIED).remove(KEY_BASELINE);
+                SharedPreferences.Editor editorRemove = sharedPreferencesPrefs.edit().putInt(KEY_ZERO_STREAK, i23).remove(KEY_SEEN).remove(KEY_BASELINE);
+                putStoredString(editorRemove, KEY_NOTIFIED_AT, notifiedAtToJson(map8));
+                putStoredString(editorRemove, KEY_CLASSIFICATIONS, jSONObject17.toString());
+                putStoredString(editorRemove, KEY_DESCRIPTION_ATTEMPTS, jSONObject15.toString());
+                removeStoredKey(editorRemove, KEY_NOTIFIED);
                 if (z14 && (sharedPreferencesPrefs.getInt(KEY_EDITION_BASELINE_MASK, 0) & 7) == i) {
                     editorRemove.remove(KEY_EDITION_BASELINE_MASK).remove(KEY_EDITION_BASELINE);
                 }
@@ -1187,7 +1202,14 @@ public class MonitorEngine {
     public void resetSeen() {
         synchronized (STORAGE_LOCK) {
             cancelListingNotifications();
-            commitEditor(prefs().edit().remove(KEY_NOTIFICATION_LISTING_ID).remove(KEY_NOTIFICATION_LISTING_TITLE).remove(KEY_SEEN).remove(KEY_NOTIFIED).remove(KEY_NOTIFIED_AT).remove(KEY_OVERFLOW).remove(KEY_DESCRIPTION_ATTEMPTS).remove(KEY_CLASSIFICATIONS).remove(KEY_RECENT).remove(KEY_LAST_RESULTS).remove(KEY_DESCRIPTIONS).remove(KEY_EDITION_BASELINE_MASK).remove(KEY_EDITION_BASELINE).remove(KEY_BASELINE).remove(KEY_BLOCKED_UNTIL).putInt(KEY_BLOCK_COUNT, 0).putInt(KEY_ZERO_STREAK, 0).putLong(KEY_RESET_AT, System.currentTimeMillis()).putInt(KEY_NEW_COUNT, 0).putString(KEY_LAST_ERROR, ""), "تصفير المرئي");
+            SharedPreferences.Editor resetEditor = prefs().edit().remove(KEY_NOTIFICATION_LISTING_ID).remove(KEY_NOTIFICATION_LISTING_TITLE).remove(KEY_SEEN).remove(KEY_EDITION_BASELINE_MASK).remove(KEY_EDITION_BASELINE).remove(KEY_BASELINE).remove(KEY_BLOCKED_UNTIL).putInt(KEY_BLOCK_COUNT, 0).putInt(KEY_ZERO_STREAK, 0).putLong(KEY_RESET_AT, System.currentTimeMillis()).putInt(KEY_NEW_COUNT, 0).putString(KEY_LAST_ERROR, "");
+            // حذف مفتاح تالف لم تُحفظ نسخته يدمّر الأصل: يُمنع حتى نسخ ناجح.
+            for (String jsonKey : new String[]{KEY_NOTIFIED, KEY_NOTIFIED_AT, KEY_OVERFLOW,
+                    KEY_DESCRIPTION_ATTEMPTS, KEY_CLASSIFICATIONS, KEY_RECENT,
+                    KEY_LAST_RESULTS, KEY_DESCRIPTIONS}) {
+                removeStoredKey(resetEditor, jsonKey);
+            }
+            commitEditor(resetEditor, "تصفير المرئي");
         }
     }
 
@@ -1231,7 +1253,7 @@ public class MonitorEngine {
         return linkedHashMap;
     }
 
-    private void putHiddenMap(SharedPreferences.Editor editor, Map<String, Long> map) {
+    private boolean putHiddenMap(SharedPreferences.Editor editor, Map<String, Long> map) {
         JSONObject jSONObject = new JSONObject();
         for (Map.Entry<String, Long> entry : map.entrySet()) {
             try {
@@ -1240,12 +1262,14 @@ public class MonitorEngine {
                 reportStorageError("تعذّر حفظ إعلان محذوف: " + safeMessage(e));
             }
         }
-        editor.putString(KEY_HIDDEN, jSONObject.toString());
+        return putStoredString(editor, KEY_HIDDEN, jSONObject.toString());
     }
 
     private boolean saveHiddenMapLocked(Map<String, Long> map) {
         SharedPreferences.Editor editorEdit = prefs().edit();
-        putHiddenMap(editorEdit, map);
+        if (!putHiddenMap(editorEdit, map)) {
+            return false;
+        }
         return commitEditor(editorEdit, "الإعلانات المحذوفة");
     }
 
@@ -1256,8 +1280,9 @@ public class MonitorEngine {
             listPrunePurchases = ListingActions.prunePurchases(listLoadPurchasesLocked);
             if (listPrunePurchases.size() != listLoadPurchasesLocked.size()) {
                 SharedPreferences.Editor editorEdit = prefs().edit();
-                putPurchases(editorEdit, listPrunePurchases);
-                commitEditor(editorEdit, "سجل الشراء ومنع إعادة النشر");
+                if (putPurchases(editorEdit, listPrunePurchases)) {
+                    commitEditor(editorEdit, "سجل الشراء ومنع إعادة النشر");
+                }
             }
         }
         return listPrunePurchases;
@@ -1284,7 +1309,7 @@ public class MonitorEngine {
         return ListingActions.prunePurchases(arrayList);
     }
 
-    private void putPurchases(SharedPreferences.Editor editor, List<ListingActions.Purchase> list) {
+    private boolean putPurchases(SharedPreferences.Editor editor, List<ListingActions.Purchase> list) {
         JSONArray jSONArray = new JSONArray();
         for (ListingActions.Purchase purchase : ListingActions.prunePurchases(list)) {
             JSONObject json = toJson(purchase.listing);
@@ -1297,7 +1322,7 @@ public class MonitorEngine {
             }
             jSONArray.put(json);
         }
-        editor.putString(KEY_PURCHASES, jSONArray.toString());
+        return putStoredString(editor, KEY_PURCHASES, jSONArray.toString());
     }
 
     public ListingActions.Purchase findPurchase(String str) {
@@ -1349,8 +1374,12 @@ public class MonitorEngine {
                     ListingActions.addClosed(loadPurchasesLocked(), listing, j, status);
             Map<String, Long> mapHide = ListingActions.hide(loadHiddenMapLocked(), strKeyOf, j);
             SharedPreferences.Editor editorEdit = prefs().edit();
-            putPurchases(editorEdit, listAddPurchase);
-            putHiddenMap(editorEdit, mapHide);
+            if (!putPurchases(editorEdit, listAddPurchase)
+                    || !putHiddenMap(editorEdit, mapHide)) {
+                // أصل تالف لم تُحفظ نسخته: لا نكتب فوقه ولا ندّعي نجاح
+                // الإغلاق؛ يبقى الإعلان ظاهرًا ليُعاد بعد إصلاح التخزين.
+                return false;
+            }
             putListingsWithout(editorEdit, KEY_RECENT, strKeyOf);
             putListingsWithout(editorEdit, KEY_LAST_RESULTS, strKeyOf);
             putListingsWithout(editorEdit, KEY_OVERFLOW, strKeyOf);
@@ -1391,9 +1420,10 @@ public class MonitorEngine {
                         }
                         if (changed) {
                             SharedPreferences.Editor editor = prefs().edit();
-                            putPurchases(editor, purchases);
-                            putImageFingerprintCache(editor, fingerprint);
-                            commitEditor(editor, "بصمة إعلان مغلق");
+                            if (putPurchases(editor, purchases)) {
+                                putImageFingerprintCache(editor, fingerprint);
+                                commitEditor(editor, "بصمة إعلان مغلق");
+                            }
                         }
                     }
                     if (changed) {
@@ -1417,7 +1447,9 @@ public class MonitorEngine {
         synchronized (STORAGE_LOCK) {
             Map<String, Long> mapHide = ListingActions.hide(loadHiddenMapLocked(), strKeyOf, jCurrentTimeMillis);
             SharedPreferences.Editor editorEdit = prefs().edit();
-            putHiddenMap(editorEdit, mapHide);
+            if (!putHiddenMap(editorEdit, mapHide)) {
+                return false;
+            }
             putListingsWithout(editorEdit, KEY_RECENT, strKeyOf);
             putListingsWithout(editorEdit, KEY_LAST_RESULTS, strKeyOf);
             putListingsWithout(editorEdit, KEY_OVERFLOW, strKeyOf);
@@ -1440,8 +1472,10 @@ public class MonitorEngine {
             List<ListingActions.Purchase> listRemovePurchase = ListingActions.removePurchase(loadPurchasesLocked(), strKeyOfId);
             Map<String, Long> mapHide = ListingActions.hide(loadHiddenMapLocked(), strKeyOfId, jCurrentTimeMillis);
             SharedPreferences.Editor editorEdit = prefs().edit();
-            putPurchases(editorEdit, listRemovePurchase);
-            putHiddenMap(editorEdit, mapHide);
+            if (!putPurchases(editorEdit, listRemovePurchase)
+                    || !putHiddenMap(editorEdit, mapHide)) {
+                return false;
+            }
             putListingsWithout(editorEdit, KEY_RECENT, strKeyOfId);
             putListingsWithout(editorEdit, KEY_LAST_RESULTS, strKeyOfId);
             putListingsWithout(editorEdit, KEY_OVERFLOW, strKeyOfId);
@@ -1466,8 +1500,11 @@ public class MonitorEngine {
             return;
         }
         List<Listing> candidates = new ArrayList<Listing>(matched.values());
+        int before = candidates.size();
         int removed = filterDuplicateList(candidates, true, checkStartedAt, resetAt, result, null);
-        if (removed > 0) {
+        // removed يعدّ إعادة النشر فقط؛ ملحق ثبت بوصف متأخر يُزال أيضًا
+        // دون تضخيم عدّاد التكرار، لذا إعادة البناء عند أي نقصان.
+        if (candidates.size() != before) {
             matched.clear();
             for (Listing listing : candidates) {
                 matched.put(listing.id, listing);
@@ -1488,9 +1525,8 @@ public class MonitorEngine {
             return 0;
         }
         List<ListingActions.Purchase> closed = loadPurchases();
-        if (closed.isEmpty()) {
-            return 0;
-        }
+        // لا خروج مبكر عند غياب سجلات مغلقة: وصف محفوظ/متأخر يثبت ملحقًا
+        // فقط يجب أن يُزيل المرشح من matched/purge/overflow حتى بلا تكرار.
         long phaseDeadline = System.currentTimeMillis() + 8000L;
         if (checkStartedAt > 0) {
             phaseDeadline = Math.min(phaseDeadline, checkStartedAt + 75000L);
@@ -1503,7 +1539,8 @@ public class MonitorEngine {
             closedProfiles.add(DuplicateGuard.textProfile(purchase.listing));
         }
         JSONObject storedDescriptions = loadDescriptions();
-        JSONObject cache = loadJsonObject(KEY_IMAGE_FP_CACHE);
+        JSONObject cache = closed.isEmpty() ? new JSONObject()
+                : loadJsonObject(KEY_IMAGE_FP_CACHE);
         boolean cacheChanged = false;
         boolean purchasesChanged = false;
         int imageFetches = 0;
@@ -1519,6 +1556,14 @@ public class MonitorEngine {
                 if (storedDescription != null && !storedDescription.trim().isEmpty()) {
                     candidate.description = storedDescription.trim();
                 }
+            }
+            if (candidate != null && ListingFilter.isAccessoryOnlyListing(candidate)) {
+                // الوصف المحفوظ المدمج للتو قد يثبت ملحقًا فقط.
+                if (removedIds != null) {
+                    removedIds.add(ListingActions.keyOf(candidate));
+                }
+                iterator.remove();
+                continue;
             }
             if (candidate == null || candidate.imageUrl == null
                     || !UrlPolicy.isAllowedImageUrl(candidate.imageUrl)) {
@@ -1566,6 +1611,7 @@ public class MonitorEngine {
                 continue; // fail-open
             }
             boolean duplicate = false;
+            boolean lateAccessory = false;
             for (int potentialIndex = 0; potentialIndex < potential.size(); potentialIndex++) {
                 ListingActions.Purchase purchase = potential.get(potentialIndex);
                 DuplicateGuard.TextProfile sourceProfile = potentialProfiles.get(potentialIndex);
@@ -1623,6 +1669,13 @@ public class MonitorEngine {
                         if (fetched != null && !fetched.trim().isEmpty()) {
                             descriptionTarget.description = fetched.trim();
                             saveDescription(descriptionTarget.id, descriptionTarget.description);
+                            if (descriptionTarget == candidate
+                                    && ListingFilter.isAccessoryOnlyListing(candidate)) {
+                                // وصف متأخر أثبت ملحقًا فقط: يُزال قبل
+                                // matched/الإشعار، ولا يُحسب إعادة نشر.
+                                lateAccessory = true;
+                                break;
+                            }
                             if (descriptionTarget == candidate) {
                                 candidateProfile = DuplicateGuard.textProfile(candidate);
                             } else {
@@ -1650,12 +1703,14 @@ public class MonitorEngine {
                     break;
                 }
             }
-            if (duplicate) {
+            if (duplicate || lateAccessory) {
                 if (removedIds != null) {
                     removedIds.add(ListingActions.keyOf(candidate));
                 }
                 iterator.remove();
-                removed++;
+                if (duplicate) {
+                    removed++;
+                }
             }
         }
         if (cacheChanged || purchasesChanged) {
@@ -1680,7 +1735,7 @@ public class MonitorEngine {
                             }
                         }
                         pruneImageFingerprintCache(mergedCache);
-                        editor.putString(KEY_IMAGE_FP_CACHE, mergedCache.toString());
+                        putStoredString(editor, KEY_IMAGE_FP_CACHE, mergedCache.toString());
                     }
                     if (purchasesChanged) {
                         // لا نكتب لقطة قديمة فوق سجل حُذف/أُضيف أثناء جلب الصور:
@@ -1734,7 +1789,7 @@ public class MonitorEngine {
             SharedPreferences.Editor editor = prefs().edit();
             for (String key : new String[]{KEY_RECENT, KEY_LAST_RESULTS, KEY_OVERFLOW}) {
                 List<Listing> current = ListingActions.withoutHidden(loadListingsRaw(key), removedIds);
-                editor.putString(key, listingsToJson(current));
+                putStoredString(editor, key, listingsToJson(current));
             }
             commitEditor(editor, "إزالة إعادة نشر محفوظة");
         }
@@ -1794,7 +1849,7 @@ public class MonitorEngine {
         JSONObject cache = loadJsonObject(KEY_IMAGE_FP_CACHE);
         putImageFingerprintCache(cache, fingerprint);
         pruneImageFingerprintCache(cache);
-        editor.putString(KEY_IMAGE_FP_CACHE, cache.toString());
+        putStoredString(editor, KEY_IMAGE_FP_CACHE, cache.toString());
     }
 
     private void putImageFingerprintFailure(JSONObject cache, String imageUrl) {
@@ -2000,7 +2055,7 @@ public class MonitorEngine {
     }
 
     private void putListingsWithout(SharedPreferences.Editor editor, String str, String str2) {
-        editor.putString(str, listingsToJson(ListingActions.removeByKey(loadListingsRaw(str), str2)));
+        putStoredString(editor, str, listingsToJson(ListingActions.removeByKey(loadListingsRaw(str), str2)));
     }
 
     private static void filterHiddenInPlace(List<Listing> list, Set<String> set) {
@@ -2328,6 +2383,12 @@ public class MonitorEngine {
      * مهلة الاختفاء عند تجاوز ساعتين تلقائية دون فحص إضافي.
      */
     private void notifyListing(Listing listing, int additionalCount) throws Exception {
+        // بوابة قبل إلغاء الإشعار السابق: منتهٍ/مجهول/ملحق لا يُرسل ولا
+        // يمسح إشعارًا سابقًا ما زال صالحًا. تُعاد لحظة الإرسال أدناه.
+        if (!ListingFilter.isStillAgeAllowed(listing, System.currentTimeMillis())
+                || ListingFilter.isAccessoryOnlyListing(listing)) {
+            throw new Exception("الإعلان تجاوز ساعتين أو ثبت أنه ملحق فقط، لم يُرسل إشعاره");
+        }
         NotificationManager notificationManager = notificationManager();
         if (notificationManager == null || !notificationsUsable()) {
             throw new Exception("الإشعارات غير مفعّلة");
@@ -2370,7 +2431,26 @@ public class MonitorEngine {
                 .setCategory("msg")
                 .setVisibility(0)
                 .setPublicVersion(genericPublicNotification(activity));
-        long timeout = NotificationPolicy.timeoutMillis(listing, now);
+        // بوابة أخيرة لحظة الإرسال: منتهٍ/مجهول العمر/ملحق ثبت بوصف متأخر
+        // لا يُرسل أبدًا. العمر 120 بالضبط ما زال مسموحًا (isStillAgeAllowed)
+        // ومهلته قد تكون موجبة صغيرة من NotificationPolicy: تُطبَّق كما هي
+        // دون أي حد أدنى يتجاهلها، فيختفي الإشعار وحده عند تجاوز الساعتين.
+        long sendNow = System.currentTimeMillis();
+        if (!ListingFilter.isStillAgeAllowed(listing, sendNow)
+                || ListingFilter.isAccessoryOnlyListing(listing)) {
+            throw new Exception("الإعلان تجاوز ساعتين أو ثبت أنه ملحق فقط، لم يُرسل إشعاره");
+        }
+        long timeout = NotificationPolicy.timeoutMillis(listing, sendNow);
+        if (timeout <= 0) {
+            // حدّ 120 بدقة الدقيقة: عمر رُصد 119 قبل 90 ثانية صار 120 الآن
+            // ومهلة السياسة صفر، لكنه لم ينتهِ بعد. مهلة صغيرة حتى يبلغ
+            // 121 فلا يبقى الإشعار بلا اختفاء تلقائي أبدًا.
+            long until121 = listing.seenAt
+                    + (121L - listing.ageMinutes) * 60000L - sendNow;
+            if (until121 > 0) {
+                timeout = Math.min(60000L, until121);
+            }
+        }
         if (timeout > 0) {
             builder.setTimeoutAfter(timeout);
         }
@@ -2444,11 +2524,79 @@ public class MonitorEngine {
     }
 
     private boolean commitEditor(SharedPreferences.Editor editor, String str) {
-        boolean zCommit = editor.commit();
-        if (!zCommit) {
-            reportStorageError("تعذّر حفظ " + str + " على الجوال.");
+        synchronized (STORAGE_LOCK) {
+            if (!CORRUPT_UNBACKED_KEYS.isEmpty()) {
+                // سباق أخير: فساد اكتُشف بعد تجهيز editor وقبل commit.
+                // نعيد محاولة النسخ؛ إن بقي مفتاح بلا نسخة ناجحة لا نلتزم
+                // أي كتابة قد تمسّه فوق الأصل التالف.
+                for (String key : new ArrayList<String>(CORRUPT_UNBACKED_KEYS)) {
+                    Object current = prefs().getAll().get(key);
+                    if (current == null) {
+                        CORRUPT_UNBACKED_KEYS.remove(key);
+                    } else {
+                        backupCorrupt(key, current instanceof String
+                                ? (String) current : String.valueOf(current), true);
+                    }
+                }
+                if (!CORRUPT_UNBACKED_KEYS.isEmpty()) {
+                    reportStorageError("بيانات محفوظة تالفة لم تُحفظ نسختها بعد، "
+                            + "أُوقفت الكتابة فوقها حفاظًا على الأصل.");
+                    return false;
+                }
+            }
+            boolean zCommit = editor.commit();
+            if (!zCommit) {
+                reportStorageError("تعذّر حفظ " + str + " على الجوال.");
+            }
+            return zCommit;
         }
-        return zCommit;
+    }
+
+    /** كتابة JSON محروسة: ممنوعة فوق مفتاح تالف لم تُحفظ نسخته بنجاح. */
+    private boolean putStoredString(SharedPreferences.Editor editor,
+                                    String key, String value) {
+        synchronized (STORAGE_LOCK) {
+            if (isCorruptWriteBlockedLocked(key)) {
+                return false;
+            }
+            editor.putString(key, value);
+            return true;
+        }
+    }
+
+    private boolean removeStoredKey(SharedPreferences.Editor editor, String key) {
+        synchronized (STORAGE_LOCK) {
+            if (isCorruptWriteBlockedLocked(key)) {
+                return false;
+            }
+            editor.remove(key);
+            return true;
+        }
+    }
+
+    private boolean commitStoredString(String key, String value, String label) {
+        synchronized (STORAGE_LOCK) {
+            SharedPreferences.Editor editor = prefs().edit();
+            if (!putStoredString(editor, key, value)) {
+                return false;
+            }
+            return commitEditor(editor, label);
+        }
+    }
+
+    /** يُستدعى وSTORAGE_LOCK ممسوك (قابل لإعادة الدخول). */
+    private boolean isCorruptWriteBlockedLocked(String key) {
+        if (key == null || !CORRUPT_UNBACKED_KEYS.contains(key)) {
+            return false;
+        }
+        Object current = prefs().getAll().get(key);
+        if (current == null) {
+            CORRUPT_UNBACKED_KEYS.remove(key);
+            return false;
+        }
+        backupCorrupt(key, current instanceof String
+                ? (String) current : String.valueOf(current), true);
+        return CORRUPT_UNBACKED_KEYS.contains(key);
     }
 
     private void reportStorageError(String str) {
@@ -2461,23 +2609,92 @@ public class MonitorEngine {
         prefs().edit().putString(KEY_LAST_ERROR, str).apply();
     }
 
-    private void backupCorrupt(String str, String str2) {
-        String str3 = str + "\n" + (str2 == null ? 0 : str2.hashCode());
-        Set<String> set = CORRUPT_REPORTED;
-        synchronized (set) {
-            if (set.add(str3)) {
-                String str4 = "بيانات محفوظة تالفة في " + str + "، نُسخت نسخة احتياطية ولم تُمسح بصمت.";
-                this.storageWarning = appendWarning(this.storageWarning, str4);
-                synchronized (STORAGE_LOCK) {
-                    SharedPreferences sharedPreferencesPrefs = prefs();
-                    SharedPreferences.Editor editorPutString = sharedPreferencesPrefs.edit().putString(KEY_LAST_ERROR, str4);
-                    String str5 = str + "_corrupt_backup";
-                    if (!sharedPreferencesPrefs.contains(str5) && str2 != null) {
-                        editorPutString.putString(str5, str2);
-                    }
-                    editorPutString.commit();
-                }
+    static String corruptBackupKey(String key, String raw) {
+        return key + "_corrupt_backup_" + sha256Hex(raw).substring(0, 32);
+    }
+
+    private static String sha256Hex(String value) {
+        try {
+            MessageDigest digest = MessageDigest.getInstance("SHA-256");
+            byte[] hash = digest.digest((value == null ? "" : value).getBytes("UTF-8"));
+            StringBuilder sb = new StringBuilder(hash.length * 2);
+            for (byte b : hash) {
+                sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
             }
+            return sb.toString();
+        } catch (Exception e) {
+            return String.format(Locale.ROOT, "%016x%016x",
+                    (long) (value == null ? 0 : value.hashCode()),
+                    (long) (value == null ? 0 : value.length()));
+        }
+    }
+
+    private boolean backupCorrupt(String str, String str2) {
+        return backupCorrupt(str, str2, false);
+    }
+
+    /**
+     * نسخ الأصل التالف قبل أي كتابة فوقه. كل مفتاح/محتوى له نسخة فريدة
+     * ببصمة المحتوى، فنسخة قديمة لا تحجب نسخ فساد جديد مختلف (كان ذلك
+     * يسمح بمسح الأصل الجديد عند أول حفظ لاحق). النجاح يشترط commit
+     * ناجحًا وقراءة مطابقة؛ عند الفشل يُسجَّل المفتاح في
+     * CORRUPT_UNBACKED_KEYS فتُمنع الكتابة/الحذف فوقه حتى نسخ ناجح.
+     * كل الحالة تحت STORAGE_LOCK وحده: لا ترتيب أقفال متعاكس ولا deadlock.
+     */
+    private boolean backupCorrupt(String str, String str2, boolean force) {
+        if (str == null || str2 == null) {
+            return false;
+        }
+        synchronized (STORAGE_LOCK) {
+            String backupKey = corruptBackupKey(str, str2);
+            String attemptId = str + "\n" + sha256Hex(str2);
+            Object existing = prefs().getAll().get(backupKey);
+            if (str2.equals(existing)
+                    && !CORRUPT_UNBACKED_KEYS.contains(str)) {
+                // نسخة مطابقة من عملية سابقة ناجحة.
+                return true;
+            }
+            long now = System.currentTimeMillis();
+            Long lastAttempt = CORRUPT_LAST_ATTEMPT_MS.get(str);
+            if (!force && CORRUPT_UNBACKED_KEYS.contains(str)
+                    && lastAttempt != null && now - lastAttempt.longValue() < 30000L) {
+                return false;
+            }
+            CORRUPT_LAST_ATTEMPT_MS.put(str, Long.valueOf(now));
+            String successText = "بيانات محفوظة تالفة في " + str
+                    + "، نُسخت نسخة احتياطية ولم تُمسح بصمت.";
+            SharedPreferences sharedPreferencesPrefs = prefs();
+            SharedPreferences.Editor editor = sharedPreferencesPrefs.edit()
+                    .putString(KEY_LAST_ERROR, successText)
+                    .putString(backupKey, str2);
+            String legacyKey = str + "_corrupt_backup";
+            if (!sharedPreferencesPrefs.contains(legacyKey)) {
+                editor.putString(legacyKey, str2);
+            }
+            boolean committed = editor.commit();
+            boolean verified = committed
+                    && str2.equals(prefs().getAll().get(backupKey));
+            if (verified) {
+                CORRUPT_UNBACKED_KEYS.remove(str);
+                if (CORRUPT_REPORTED.add(attemptId + "\nok")) {
+                    this.storageWarning = appendWarning(this.storageWarning, successText);
+                }
+                return true;
+            }
+            CORRUPT_UNBACKED_KEYS.add(str);
+            String failureText = "بيانات محفوظة تالفة في " + str
+                    + " وتعذّر نسخها احتياطيًا، أُبقي الأصل كما هو ومُنعت الكتابة فوقه.";
+            if (CORRUPT_REPORTED.add(attemptId + "\nfail")) {
+                this.storageWarning = appendWarning(this.storageWarning, failureText);
+            }
+            prefs().edit().putString(KEY_LAST_ERROR, failureText).apply();
+            return false;
+        }
+    }
+
+    private void clearCorruptKey(String str) {
+        synchronized (STORAGE_LOCK) {
+            CORRUPT_UNBACKED_KEYS.remove(str);
         }
     }
 
@@ -2496,27 +2713,199 @@ public class MonitorEngine {
     private JSONObject loadJsonObject(String str) {
         String strRawStoredString = rawStoredString(str);
         if (strRawStoredString == null || strRawStoredString.trim().isEmpty()) {
+            if (!prefs().contains(str) || strRawStoredString != null) {
+                clearCorruptKey(str);
+            }
             return new JSONObject();
         }
         try {
-            return new JSONObject(strRawStoredString);
+            JSONObject parsed = new JSONObject(strRawStoredString);
+            clearCorruptKey(str);
+            return parsed;
         } catch (JSONException e) {
             backupCorrupt(str, strRawStoredString);
-            return new JSONObject();
+            return salvageJsonObject(strRawStoredString);
         }
     }
 
     private JSONArray loadJsonArray(String str) {
         String strRawStoredString = rawStoredString(str);
         if (strRawStoredString == null || strRawStoredString.trim().isEmpty()) {
+            if (!prefs().contains(str) || strRawStoredString != null) {
+                clearCorruptKey(str);
+            }
             return new JSONArray();
         }
         try {
-            return new JSONArray(strRawStoredString);
+            JSONArray parsed = new JSONArray(strRawStoredString);
+            clearCorruptKey(str);
+            return parsed;
         } catch (JSONException e) {
             backupCorrupt(str, strRawStoredString);
-            return new JSONArray();
+            return salvageJsonArray(strRawStoredString);
         }
+    }
+
+    /**
+     * استرجاع آمن بعد نسخ الأصل: سجلات كاملة قابلة للتحليل من مصفوفة
+     * تالفة/مقطوعة (كأن يبقى أغلب سجل الشراء ظاهرًا) بدل صفر صامت.
+     * الأصل محفوظ في نسخته، والكتابة فوقه ممنوعة إن فشل النسخ.
+     */
+    private JSONArray salvageJsonArray(String raw) {
+        JSONArray salvaged = new JSONArray();
+        for (String fragment : salvageObjectFragments(raw)) {
+            try {
+                salvaged.put(new JSONObject(fragment));
+            } catch (JSONException ignored) {
+                // سجل تالف وحده يُترك؛ الأصل كله في النسخة الاحتياطية.
+            }
+        }
+        return salvaged;
+    }
+
+    private JSONObject salvageJsonObject(String raw) {
+        JSONObject salvaged = new JSONObject();
+        for (String fragment : salvagePairFragments(raw)) {
+            try {
+                JSONObject pair = new JSONObject(fragment);
+                Iterator<String> keys = pair.keys();
+                while (keys.hasNext()) {
+                    String key = keys.next();
+                    salvaged.put(key, pair.get(key));
+                }
+            } catch (JSONException ignored) {
+                // زوج تالف وحده يُترك؛ الأصل كله في النسخة الاحتياطية.
+            }
+        }
+        return salvaged;
+    }
+
+    /** مقاطع {...} متوازنة الأقواس مع احترام النصوص والهروب. نقي. */
+    static List<String> salvageObjectFragments(String raw) {
+        ArrayList<String> fragments = new ArrayList<String>();
+        if (raw == null) {
+            return fragments;
+        }
+        int limit = Math.min(raw.length(), 2000000);
+        int i = 0;
+        while (i < limit && fragments.size() < 500) {
+            if (raw.charAt(i) != '{') {
+                i++;
+                continue;
+            }
+            int close = matchingClose(raw, i, limit);
+            if (close < 0) {
+                break;
+            }
+            fragments.add(raw.substring(i, close + 1));
+            i = close + 1;
+        }
+        return fragments;
+    }
+
+    /** مقاطع {"key":value} من كائن تالف/مقطوع. نقي. */
+    static List<String> salvagePairFragments(String raw) {
+        ArrayList<String> fragments = new ArrayList<String>();
+        if (raw == null) {
+            return fragments;
+        }
+        int limit = Math.min(raw.length(), 2000000);
+        int i = 0;
+        while (i < limit && fragments.size() < 500) {
+            if (raw.charAt(i) != '"') {
+                i++;
+                continue;
+            }
+            int keyEnd = stringEnd(raw, i, limit);
+            if (keyEnd < 0) {
+                break;
+            }
+            int colon = skipWhitespace(raw, keyEnd, limit);
+            if (colon >= limit || raw.charAt(colon) != ':') {
+                i = keyEnd;
+                continue;
+            }
+            int valueStart = skipWhitespace(raw, colon + 1, limit);
+            if (valueStart >= limit) {
+                break;
+            }
+            int valueEnd;
+            char first = raw.charAt(valueStart);
+            if (first == '"') {
+                valueEnd = stringEnd(raw, valueStart, limit);
+            } else if (first == '{' || first == '[') {
+                int close = matchingClose(raw, valueStart, limit);
+                valueEnd = close < 0 ? -1 : close + 1;
+            } else {
+                valueEnd = valueStart;
+                while (valueEnd < limit && raw.charAt(valueEnd) != ','
+                        && raw.charAt(valueEnd) != '}') {
+                    valueEnd++;
+                }
+            }
+            if (valueEnd < 0) {
+                break;
+            }
+            String value = raw.substring(valueStart, valueEnd).trim();
+            if (!value.isEmpty()) {
+                fragments.add("{" + raw.substring(i, keyEnd) + ":" + value + "}");
+            }
+            i = Math.max(valueEnd, keyEnd);
+        }
+        return fragments;
+    }
+
+    private static int skipWhitespace(String raw, int i, int limit) {
+        while (i < limit && Character.isWhitespace(raw.charAt(i))) {
+            i++;
+        }
+        return i;
+    }
+
+    /** نهاية نص JSON بعد علامة الإغلاق، أو -1 إن كان مقطوعًا. */
+    private static int stringEnd(String raw, int start, int limit) {
+        boolean escaped = false;
+        for (int i = start + 1; i < limit; i++) {
+            char c = raw.charAt(i);
+            if (escaped) {
+                escaped = false;
+            } else if (c == '\\') {
+                escaped = true;
+            } else if (c == '"') {
+                return i + 1;
+            }
+        }
+        return -1;
+    }
+
+    /** قوس الإغلاق المطابق مع احترام النصوص، أو -1 إن كان مقطوعًا. */
+    private static int matchingClose(String raw, int start, int limit) {
+        int depth = 0;
+        int i = start;
+        while (i < limit) {
+            char c = raw.charAt(i);
+            if (c == '"') {
+                int end = stringEnd(raw, i, limit);
+                if (end < 0) {
+                    return -1;
+                }
+                i = end;
+                continue;
+            }
+            if (c == '{' || c == '[') {
+                depth++;
+            } else if (c == '}' || c == ']') {
+                depth--;
+                if (depth == 0) {
+                    return i;
+                }
+                if (depth < 0) {
+                    return -1;
+                }
+            }
+            i++;
+        }
+        return -1;
     }
 
     public List<JSONObject> loadAlerts() {
@@ -2612,7 +3001,10 @@ public class MonitorEngine {
                 }
             }
             pruneNotifiedAt(map, j);
-            commitEditor(prefs().edit().putString(KEY_NOTIFIED_AT, notifiedAtToJson(map)).remove(KEY_NOTIFIED).remove(KEY_SEEN), "المنبَّه عنه");
+            SharedPreferences.Editor notifiedEditor = prefs().edit().remove(KEY_SEEN);
+            putStoredString(notifiedEditor, KEY_NOTIFIED_AT, notifiedAtToJson(map));
+            removeStoredKey(notifiedEditor, KEY_NOTIFIED);
+            commitEditor(notifiedEditor, "المنبَّه عنه");
         }
     }
 
@@ -2642,7 +3034,7 @@ public class MonitorEngine {
                 return;
             }
             pruneAttempts(jSONObject, System.currentTimeMillis());
-            commitEditor(prefs().edit().putString(KEY_DESCRIPTION_ATTEMPTS, jSONObject.toString()), "محاولات الوصف");
+            commitStoredString(KEY_DESCRIPTION_ATTEMPTS, jSONObject.toString(), "محاولات الوصف");
         }
     }
 
@@ -2714,7 +3106,7 @@ public class MonitorEngine {
                     hiddenKeysLocked(System.currentTimeMillis()), System.currentTimeMillis());
             ListingFilter.filterAccessoryListings(merged);
             filterDuplicateListCacheOnly(merged);
-            commitEditor(prefs().edit().putString(KEY_RECENT, listingsToJson(merged)), "المرصود الأخير");
+            commitStoredString(KEY_RECENT, listingsToJson(merged), "المرصود الأخير");
             pruneDescriptions();
         }
     }
@@ -2725,7 +3117,7 @@ public class MonitorEngine {
                     hiddenKeysLocked(System.currentTimeMillis()), System.currentTimeMillis());
             ListingFilter.filterAccessoryListings(merged);
             filterDuplicateListCacheOnly(merged);
-            commitEditor(prefs().edit().putString(KEY_LAST_RESULTS, listingsToJson(merged)), "آخر النتائج");
+            commitStoredString(KEY_LAST_RESULTS, listingsToJson(merged), "آخر النتائج");
             pruneDescriptions();
         }
     }
@@ -2763,7 +3155,7 @@ public class MonitorEngine {
             if (arrayList.size() > MAX_OVERFLOW) {
                 arrayList = new ArrayList(arrayList.subList(0, MAX_OVERFLOW));
             }
-            commitEditor(prefs().edit().putString(KEY_OVERFLOW, listingsToJson(arrayList)), "فائض التنبيهات");
+            commitStoredString(KEY_OVERFLOW, listingsToJson(arrayList), "فائض التنبيهات");
         }
     }
 
@@ -2777,7 +3169,7 @@ public class MonitorEngine {
             filterDuplicateListCacheOnly(listRecentFiltered);
             List<Listing> listTrim = RecentListings.trim(listRecentFiltered);
             if (!listingsToJson(listTrim).equals(listingsToJson(listLoadListings))) {
-                commitEditor(prefs().edit().putString(KEY_RECENT, listingsToJson(listTrim)), "المرصود الأخير");
+                commitStoredString(KEY_RECENT, listingsToJson(listTrim), "المرصود الأخير");
             }
             List<Listing> listLoadListings2 = loadListingsRaw(KEY_LAST_RESULTS);
             List<Listing> listLastFiltered = new ArrayList<Listing>(listLoadListings2);
@@ -2785,12 +3177,12 @@ public class MonitorEngine {
             filterDuplicateListCacheOnly(listLastFiltered);
             List<Listing> listTrim2 = RecentListings.trim(listLastFiltered);
             if (!listingsToJson(listTrim2).equals(listingsToJson(listLoadListings2))) {
-                commitEditor(prefs().edit().putString(KEY_LAST_RESULTS, listingsToJson(listTrim2)), "آخر النتائج");
+                commitStoredString(KEY_LAST_RESULTS, listingsToJson(listTrim2), "آخر النتائج");
             }
             List<Listing> listLoadListings3 = loadListingsRaw(KEY_OVERFLOW);
             List<Listing> listLoadOverflowListings = loadOverflowListings();
             if (!listingsToJson(listLoadOverflowListings).equals(listingsToJson(listLoadListings3))) {
-                commitEditor(prefs().edit().putString(KEY_OVERFLOW, listingsToJson(listLoadOverflowListings)), "فائض التنبيهات");
+                commitStoredString(KEY_OVERFLOW, listingsToJson(listLoadOverflowListings), "فائض التنبيهات");
             }
             pruneDescriptions();
         }
@@ -2831,7 +3223,7 @@ public class MonitorEngine {
             jSONObjectLoadDescriptions.remove((String) it5.next());
         }
         pruneDescriptionsMap(jSONObjectLoadDescriptions);
-        commitEditor(prefs().edit().putString(KEY_DESCRIPTIONS, jSONObjectLoadDescriptions.toString()), "الأوصاف");
+        commitStoredString(KEY_DESCRIPTIONS, jSONObjectLoadDescriptions.toString(), "الأوصاف");
     }
 
     private String listingsToJson(List<Listing> list) {
@@ -2924,7 +3316,7 @@ public class MonitorEngine {
                 JSONObject jSONObjectLoadDescriptions = loadDescriptions();
                 jSONObjectLoadDescriptions.put(str, strTrim);
                 pruneDescriptionsMap(jSONObjectLoadDescriptions);
-                commitEditor(prefs().edit().putString(KEY_DESCRIPTIONS, jSONObjectLoadDescriptions.toString()), "وصف الإعلان");
+                commitStoredString(KEY_DESCRIPTIONS, jSONObjectLoadDescriptions.toString(), "وصف الإعلان");
             } catch (JSONException e) {
                 reportStorageError("تعذّر حفظ وصف إعلان: " + safeMessage(e));
             }
@@ -2938,7 +3330,7 @@ public class MonitorEngine {
                     JSONObject jSONObjectLoadClassifications = loadClassifications();
                     jSONObjectLoadClassifications.put(str, iClassifyDescription);
                     pruneClassifications(jSONObjectLoadClassifications);
-                    commitEditor(prefs().edit().putString(KEY_CLASSIFICATIONS, jSONObjectLoadClassifications.toString()), "تصنيف الإعلان");
+                    commitStoredString(KEY_CLASSIFICATIONS, jSONObjectLoadClassifications.toString(), "تصنيف الإعلان");
                 } catch (JSONException e2) {
                     reportStorageError("تعذّر حفظ تصنيف إعلان: " + safeMessage(e2));
                 }
@@ -2968,8 +3360,9 @@ public class MonitorEngine {
         }
         if (z) {
             SharedPreferences.Editor editorEdit = prefs().edit();
-            putPurchases(editorEdit, listLoadPurchasesLocked);
-            commitEditor(editorEdit, "وصف إعلان مغلق");
+            if (putPurchases(editorEdit, listLoadPurchasesLocked)) {
+                commitEditor(editorEdit, "وصف إعلان مغلق");
+            }
         }
     }
 
@@ -3008,7 +3401,7 @@ public class MonitorEngine {
             }
         }
         if (z) {
-            commitEditor(prefs().edit().putString(str, jSONArrayLoadJsonArray.toString()), "تصنيفات القوائم");
+            commitStoredString(str, jSONArrayLoadJsonArray.toString(), "تصنيفات القوائم");
         }
     }
 
@@ -3027,7 +3420,7 @@ public class MonitorEngine {
             }
         }
         if (z) {
-            commitEditor(prefs().edit().putString(str, jSONArrayLoadJsonArray.toString()), "وصف القوائم");
+            commitStoredString(str, jSONArrayLoadJsonArray.toString(), "وصف القوائم");
         }
     }
 

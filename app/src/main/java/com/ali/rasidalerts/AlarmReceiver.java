@@ -16,6 +16,11 @@ public class AlarmReceiver extends BroadcastReceiver {
 
     @Override // android.content.BroadcastReceiver
     public void onReceive(Context context, Intent intent) {
+        // لا إحياء إلا بنية watchdog الصريحة؛ أي action آخر/مجهول يُتجاهل
+        // تمامًا فلا يُفعَّل الرصد ولا يُجدوَل منبّه بغير قصد.
+        if (intent == null || !ACTION_WATCHDOG.equals(intent.getAction())) {
+            return;
+        }
         SharedPreferences sharedPreferences = context.getSharedPreferences(MonitorEngine.PREFS, 0);
         if (sharedPreferences.getBoolean(MonitorEngine.KEY_MONITORING, false)) {
             long j = sharedPreferences.getLong(MonitorEngine.KEY_BLOCKED_UNTIL, 0L);

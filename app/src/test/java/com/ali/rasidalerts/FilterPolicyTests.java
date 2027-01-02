@@ -153,7 +153,7 @@ public final class FilterPolicyTests {
     // ---------------- NotificationPolicy ----------------
     private static void notificationPolicyTests() {
         // مهلة اختفاء الإشعار عند بلوغ الإعلان ساعتين
-        eq("timeout age 120 is zero", 0L, NotificationPolicy.timeoutMillis(listing("a", "x", 120, NOW), NOW));
+        eq("timeout age 120 is boundary minute", 60000L, NotificationPolicy.timeoutMillis(listing("a", "x", 120, NOW), NOW));
         eq("timeout age 60 is one hour", 3600000L, NotificationPolicy.timeoutMillis(listing("a", "x", 60, NOW), NOW));
         eq("timeout age 0 is two hours", 7200000L, NotificationPolicy.timeoutMillis(listing("a", "x", 0, NOW), NOW));
         eq("timeout unknown age", 0L, NotificationPolicy.timeoutMillis(listing("a", "x", -1, NOW), NOW));

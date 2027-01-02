@@ -24,7 +24,18 @@ public final class ListingParser {
     private static final Pattern META_OG_DESCRIPTION_REV = Pattern.compile("(?is)<meta[^>]+content\\s*=\\s*\"([^\"]*)\"[^>]+(?:property|name)\\s*=\\s*[\"'](?:og:description|description)[\"']");
     private static final Pattern IMG_SRC = Pattern.compile("(?i)<img[^>]+(?:src|data-src)\\s*=\\s*([\"'])([^\"']+)\\1");
     private static final Pattern PRICE_NEAR = Pattern.compile("([0-9][0-9,]{2,})\\s*(?:﷼|ريال|ر\\.س)");
-    private static final Pattern AGE = Pattern.compile("(?i)((?:قبل|منذ)\\s+(?:نصف\\s+(?:ساعة|دقيقة)|(?:دقيقة|دقيقتين|ساعة|ساعتين|يوم|يومين|اسبوع|أسبوع|شهر)(?:\\s+ونصف)?|[0-9٠-٩]+\\s*(?:ثانية|ثواني|دقيقة|دقائق|ساعة|ساعات|يوم|ايام|أيام|اسبوع|أسابيع|شهر|شهور)(?:\\s+ونصف)?)|الآن|الان|أمس|امس|قبل\\s+لحظات|منذ\\s+لحظات|just now|(?:two and a half|one and a half|an? hour and a half|half an hour|[0-9]+ and a half)\\s*(?:hours?|minutes?|mins?)?\\s*ago|(?:[0-9]+|an?|one|two)\\s*(?:seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?)\\s+ago|yesterday)");
+    // العمر المركب جزء من نص العمر نفسه: «ساعتين و15 دقيقة»/«2 ساعة وربع»،
+    // حتى لا يُقتطع عند الساعات فيمر إعلان تجاوز ساعتين.
+    private static final String AGE_COMPOUND_SUFFIX = "(?:\\s+و\\s*(?:[0-9٠-٩]+\\s*(?:دقيقة|دقائق|دقايق)|دقيقة|دقيقتين|ربع|نصف))?";
+    private static final Pattern AGE = Pattern.compile("(?i)((?:قبل|منذ)\\s+(?:نصف\\s+(?:ساعة|دقيقة)|(?:ساعة|ساعتين)" + AGE_COMPOUND_SUFFIX + "|(?:دقيقة|دقيقتين|يوم|يومين|اسبوع|أسبوع|شهر)(?:\\s+ونصف)?|[0-9٠-٩]+\\s*(?:ساعة|ساعات)" + AGE_COMPOUND_SUFFIX + "|[0-9٠-٩]+\\s*(?:ثانية|ثواني|دقيقة|دقائق|دقايق|يوم|ايام|أيام|اسبوع|أسابيع|شهر|شهور)(?:\\s+ونصف)?)|الآن|الان|أمس|امس|قبل\\s+لحظات|منذ\\s+لحظات|just now|(?:two and a half|one and a half|an? hour and a half|half an hour|[0-9]+ and a half)\\s*(?:hours?|minutes?|mins?)?\\s*ago|(?:[0-9]+|an?|one|two)\\s*(?:seconds?|minutes?|mins?|hours?|hrs?|days?|weeks?|months?)\\s+ago|yesterday)");
+    // أنماط العمر المركب على النص المطبّع (ساعة=ساعه، دقيقة=دقيقه، دقائق=دقايق).
+    private static final Pattern AGE_COMPOUND_NUMERIC = Pattern.compile("(\\d+)\\s*(?:ساعه|ساعات)\\s+و\\s*(\\d+)\\s*(?:دقيقه|دقايق)");
+    private static final Pattern AGE_COMPOUND_WORD = Pattern.compile("(?<!نصف )(ساعتين|ساعه)\\s+و\\s*(\\d+)\\s*(?:دقيقه|دقايق)");
+    private static final Pattern AGE_COMPOUND_FRACTION = Pattern.compile("(?:(\\d+)\\s*(?:ساعه|ساعات)|(?<!نصف )(ساعتين|ساعه))\\s+و\\s*(ربع|نصف)(?![\\p{L}])");
+    private static final Pattern AGE_COMPOUND_WORD_MINUTE = Pattern.compile("(?:(\\d+)\\s*(?:ساعه|ساعات)|(?<!نصف )(ساعتين|ساعه))\\s+و\\s*(دقيقتين|دقيقه)(?![\\p{L}])");
+    // سقف رقم العمر: أي رقم أكبر منه عمرٌ ضخم مرفوض (>120) مهما كانت وحدته،
+    // دون أن يرمي parseInt أو يلتف الحساب إلى قيمة سالبة/صغيرة تمر.
+    private static final long AGE_NUMBER_CAP = 1000000000L;
     private static final Pattern SLUG = Pattern.compile("/\\d{5,}/([^/?#\"'\\s]+)");
     private static final Pattern FIRST_NUMBER = Pattern.compile("(\\d+)");
     private static final Pattern NUMERIC_ENTITY = Pattern.compile("&#(\\d+);");
@@ -376,9 +387,14 @@ public final class ListingParser {
         if (strNormalize.contains("امس") || strNormalize.contains("yesterday")) {
             return 1440;
         }
+        // المركب أولًا: «ساعتين و15 دقيقة» = 135 لا 15، و«ساعة وربع» = 75 لا 60.
+        Long compound = compoundAgeMinutes(strNormalize);
+        if (compound != null) {
+            return clampMinutes(compound.longValue());
+        }
         boolean z = strNormalize.contains("نصف") || strNormalize.contains("half");
         Matcher matcher = FIRST_NUMBER.matcher(strNormalize);
-        int i2 = matcher.find() ? Integer.parseInt(matcher.group(1)) : -1;
+        long i2 = matcher.find() ? parseAgeNumber(matcher.group(1)) : -1;
         String str2 = " " + strNormalize + " ";
         if (i2 < 0) {
             if (str2.contains(" two ")) {
@@ -388,54 +404,113 @@ public final class ListingParser {
             }
         }
         if (strNormalize.contains("second") || strNormalize.contains("ثانيه") || strNormalize.contains("ثواني")) {
-            return 0;
+            // ثوانٍ قليلة = 0 كما كان؛ وعدد ضخم منها عمر كبير مرفوض لا 0.
+            return i2 >= 0 ? clampMinutes(i2 / 60) : 0;
         }
         if (strNormalize.contains("half an hour")) {
             return 30;
         }
         if (strNormalize.contains("minute") || strNormalize.contains("min")) {
-            return (int) Math.round((i2 >= 0 ? i2 : 1.0d) + (z ? 0.5d : 0.0d));
+            return clampMinutes(Math.round((i2 >= 0 ? i2 : 1.0d) + (z ? 0.5d : 0.0d)));
         }
         if (strNormalize.contains("hour") || strNormalize.contains("hr")) {
-            return (int) Math.round(((i2 >= 0 ? i2 : 1.0d) + (z ? 0.5d : 0.0d)) * 60.0d);
+            return clampMinutes(Math.round(((i2 >= 0 ? i2 : 1.0d) + (z ? 0.5d : 0.0d)) * 60.0d));
         }
         if (strNormalize.contains("day")) {
-            return (i2 >= 0 ? i2 : 1) * 24 * 60;
+            return clampMinutes((i2 >= 0 ? i2 : 1) * 24L * 60L);
         }
         if (strNormalize.contains("week")) {
-            return (i2 >= 0 ? i2 : 1) * 7 * 24 * 60;
+            return clampMinutes((i2 >= 0 ? i2 : 1) * 7L * 24L * 60L);
         }
         if (strNormalize.contains("month")) {
-            return (i2 >= 0 ? i2 : 1) * 30 * 24 * 60;
+            return clampMinutes((i2 >= 0 ? i2 : 1) * 30L * 24L * 60L);
         }
         if (z && !strNormalize.contains("ونصف") && i2 < 0) {
             i = 1;
         }
         if (strNormalize.contains("دقيقتين")) {
-            return (int) Math.round((z ? 0.5d : 0.0d) + 2.0d);
+            return clampMinutes(Math.round((z ? 0.5d : 0.0d) + 2.0d));
         }
         if (strNormalize.contains("دقيقه") || strNormalize.contains("دقائق") || strNormalize.contains("دقايق")) {
-            return (int) Math.round((i2 >= 0 ? i2 : i ^ 1) + (z ? 0.5d : 0.0d));
+            return clampMinutes(Math.round((i2 >= 0 ? i2 : i ^ 1) + (z ? 0.5d : 0.0d)));
         }
         if (strNormalize.contains("ساعتين")) {
-            return (int) Math.round(((z ? 0.5d : 0.0d) + 2.0d) * 60.0d);
+            return clampMinutes(Math.round(((z ? 0.5d : 0.0d) + 2.0d) * 60.0d));
         }
         if (strNormalize.contains("ساعه") || strNormalize.contains("ساعات")) {
-            return (int) Math.round(((i2 >= 0 ? i2 : i ^ 1) + (z ? 0.5d : 0.0d)) * 60.0d);
+            return clampMinutes(Math.round(((i2 >= 0 ? i2 : i ^ 1) + (z ? 0.5d : 0.0d)) * 60.0d));
         }
         if (strNormalize.contains("يومين")) {
             return 2880;
         }
         if (strNormalize.contains("يوم") || strNormalize.contains("ايام")) {
-            return (i2 >= 0 ? i2 : 1) * 24 * 60;
+            return clampMinutes((i2 >= 0 ? i2 : 1) * 24L * 60L);
         }
         if (strNormalize.contains("اسبوع") || strNormalize.contains("اسابيع")) {
-            return (i2 >= 0 ? i2 : 1) * 7 * 24 * 60;
+            return clampMinutes((i2 >= 0 ? i2 : 1) * 7L * 24L * 60L);
         }
         if (strNormalize.contains("شهر") || strNormalize.contains("شهور")) {
-            return (i2 >= 0 ? i2 : 1) * 30 * 24 * 60;
+            return clampMinutes((i2 >= 0 ? i2 : 1) * 30L * 24L * 60L);
         }
         return -1;
+    }
+
+    // «2 ساعة و15 دقيقة»/«ساعتين و15 دقيقة»/«ساعة وربع|ونصف|ودقيقة»؛
+    // null إن لم يكن النص مركبًا فيكمل الحساب البسيط كما كان.
+    private static Long compoundAgeMinutes(String normalized) {
+        Matcher numeric = AGE_COMPOUND_NUMERIC.matcher(normalized);
+        if (numeric.find()) {
+            return Long.valueOf(parseAgeNumber(numeric.group(1)) * 60L
+                    + parseAgeNumber(numeric.group(2)));
+        }
+        Matcher word = AGE_COMPOUND_WORD.matcher(normalized);
+        if (word.find()) {
+            return Long.valueOf(wordHours(word.group(1)) * 60L
+                    + parseAgeNumber(word.group(2)));
+        }
+        Matcher fraction = AGE_COMPOUND_FRACTION.matcher(normalized);
+        if (fraction.find()) {
+            long hours = fraction.group(1) != null
+                    ? parseAgeNumber(fraction.group(1)) : wordHours(fraction.group(2));
+            return Long.valueOf(hours * 60L + ("ربع".equals(fraction.group(3)) ? 15L : 30L));
+        }
+        Matcher wordMinute = AGE_COMPOUND_WORD_MINUTE.matcher(normalized);
+        if (wordMinute.find()) {
+            long hours = wordMinute.group(1) != null
+                    ? parseAgeNumber(wordMinute.group(1)) : wordHours(wordMinute.group(2));
+            return Long.valueOf(hours * 60L
+                    + ("دقيقتين".equals(wordMinute.group(3)) ? 2L : 1L));
+        }
+        return null;
+    }
+
+    private static long wordHours(String word) {
+        return "ساعتين".equals(word) ? 2L : 1L;
+    }
+
+    // رقم عمر آمن: لا يرمي مهما طال، ويُسقّف عند AGE_NUMBER_CAP
+    // فيبقى عمرًا ضخمًا مرفوضًا بقاعدة الساعتين بدل إسقاط parse كله.
+    private static long parseAgeNumber(String digits) {
+        int start = 0;
+        while (start < digits.length() - 1 && digits.charAt(start) == '0') {
+            start++;
+        }
+        String significant = digits.substring(start);
+        if (significant.length() > 10) {
+            return AGE_NUMBER_CAP;
+        }
+        try {
+            return Math.min(Long.parseLong(significant), AGE_NUMBER_CAP);
+        } catch (NumberFormatException e) {
+            return AGE_NUMBER_CAP;
+        }
+    }
+
+    private static int clampMinutes(long minutes) {
+        if (minutes < 0) {
+            return -1;
+        }
+        return minutes > Integer.MAX_VALUE ? Integer.MAX_VALUE : (int) minutes;
     }
 
     static long parsePrice(String str) throws NumberFormatException {
