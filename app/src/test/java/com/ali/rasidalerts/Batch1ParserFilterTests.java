@@ -50,6 +50,7 @@ public final class Batch1ParserFilterTests {
         keptBundleDescriptionTests();
         accessoryAloneStillExcludedTests();
         bundleAndCapacityPreservedTests();
+        htmlEntityDescriptionTests();
         System.out.println("Batch1ParserFilterTests: " + passed + " passed, " + failed + " failed");
         if (failed > 0) {
             throw new AssertionError("Batch1ParserFilterTests failed: " + failed);
@@ -145,6 +146,34 @@ public final class Batch1ParserFilterTests {
             eq("parse إعلان سليم بعد الضخم = 10", 10, listings.get(3).ageMinutes);
             eq("parse ساعتين وربع = 135", 135, listings.get(4).ageMinutes);
         }
+    }
+
+    // ---------------- رموز HTML في الوصف ----------------
+    private static void htmlEntityDescriptionTests() {
+        String screenshotLike = "المواصفات والمرفقات:\n"
+                + "&bull; السعة: 1 تيرابايت (1TB).\n"
+                + "&bull; اليدين: عدد 2 يد تحكم أصلية بحالة ممتازة.\n"
+                + "&bull; ضمان مكتبة جرير ساري المفعول.";
+        String cleaned = ListingParser.cleanDescription(screenshotLike);
+        check("&bull; تتحول إلى نقطة", cleaned.contains("• السعة: 1 تيرابايت (1TB)."));
+        check("لا يبقى &bull; في الوصف", !cleaned.contains("&bull;"));
+        check("&amp;bull; مزدوج الترميز يتحول إلى نقطة",
+                ListingParser.cleanDescription("&amp;bull; ضمان جرير").contains("• ضمان جرير"));
+        check("&#8226; الرقمي يتحول إلى نقطة",
+                ListingParser.cleanDescription("&#8226; يدين").contains("• يدين"));
+        check("&#x2022; الست عشري يتحول إلى نقطة",
+                ListingParser.cleanDescription("&#x2022; يدين").contains("• يدين"));
+        check("رموز شائعة أخرى تفك",
+                ListingParser.cleanDescription("حالة ممتازة &ndash; &quot;وكالة&quot; &hellip;")
+                        .contains("– \"وكالة\" …"));
+        check("&amp; وحدها تصبح &",
+                ListingParser.cleanDescription("يد &amp; سماعة").contains("يد & سماعة"));
+        String json = "{\"description\":\"&bull; السعة 1 تيرابايت، يدين أصلية، ضمان جرير ساري\"}";
+        String parsed = ListingParser.parseAdDescription(json);
+        check("وصف JSON من حراج بلا &bull;",
+                parsed.contains("• السعة") && !parsed.contains("&bull;"));
+        check("رمز مجهول لا يكسر التنظيف",
+                ListingParser.cleanDescription("&unknown; سوني 5").contains("سوني 5"));
     }
 
     // ---------------- أوصاف باقة الجهاز تبقى ----------------

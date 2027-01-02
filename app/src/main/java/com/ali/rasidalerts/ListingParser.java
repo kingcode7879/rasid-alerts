@@ -38,7 +38,7 @@ public final class ListingParser {
     private static final long AGE_NUMBER_CAP = 1000000000L;
     private static final Pattern SLUG = Pattern.compile("/\\d{5,}/([^/?#\"'\\s]+)");
     private static final Pattern FIRST_NUMBER = Pattern.compile("(\\d+)");
-    private static final Pattern NUMERIC_ENTITY = Pattern.compile("&#(\\d+);");
+    private static final Pattern NUMERIC_ENTITY = Pattern.compile("&#([xX][0-9a-fA-F]+|\\d+);");
     private static final Pattern SCRIPT_OR_STYLE = Pattern.compile("(?is)<script.*?</script>|<style.*?</style>");
     private static final Pattern ANY_TAG = Pattern.compile("<[^>]+>");
     private static final Pattern BR_TAG = Pattern.compile("(?is)<br\\s*/?>");
@@ -315,16 +315,50 @@ public final class ListingParser {
     }
 
     static String decodeEntities(String str) throws NumberFormatException {
-        int i;
-        String str2;
         if (str == null) {
             return "";
         }
-        Matcher matcher = NUMERIC_ENTITY.matcher(str.replace("&nbsp;", " ").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&lt;", "<").replace("&gt;", ">"));
+        // حراج قد يرسل الوصف مرمّزًا مرة أو مرتين (مثل &bull; أو &amp;bull;).
+        // نفك الترميز حتى يستقر النص، بحد أقصى ثلاث مرات حتى لا ندور بلا نهاية.
+        String decoded = str;
+        for (int pass = 0; pass < 3; pass++) {
+            String next = decodeEntitiesOnce(decoded);
+            if (next.equals(decoded)) {
+                break;
+            }
+            decoded = next;
+        }
+        return decoded;
+    }
+
+    private static String decodeEntitiesOnce(String str) {
+        String replaced = str
+                .replace("&nbsp;", " ").replace("&ensp;", " ").replace("&emsp;", " ")
+                .replace("&thinsp;", " ").replace("&zwnj;", "").replace("&zwj;", "")
+                .replace("&shy;", "")
+                .replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'")
+                .replace("&lt;", "<").replace("&gt;", ">")
+                .replace("&bull;", "•").replace("&middot;", "·")
+                .replace("&ndash;", "–").replace("&mdash;", "—").replace("&minus;", "−")
+                .replace("&hellip;", "…")
+                .replace("&lsquo;", "‘").replace("&rsquo;", "’")
+                .replace("&ldquo;", "“").replace("&rdquo;", "”")
+                .replace("&laquo;", "«").replace("&raquo;", "»")
+                .replace("&copy;", "©").replace("&reg;", "®").replace("&trade;", "™")
+                .replace("&deg;", "°").replace("&plusmn;", "±")
+                .replace("&times;", "×").replace("&divide;", "÷")
+                .replace("&rarr;", "→").replace("&larr;", "←")
+                .replace("&check;", "✓").replace("&star;", "★");
+        Matcher matcher = NUMERIC_ENTITY.matcher(replaced);
         StringBuffer stringBuffer = new StringBuffer();
         while (matcher.find()) {
+            int i;
+            String str2;
             try {
-                i = Integer.parseInt(matcher.group(1));
+                String entity = matcher.group(1);
+                i = (entity.startsWith("x") || entity.startsWith("X"))
+                        ? Integer.parseInt(entity.substring(1), 16)
+                        : Integer.parseInt(entity);
             } catch (NumberFormatException e) {
                 i = -1;
             }
@@ -587,7 +621,7 @@ public final class ListingParser {
         if (str == null) {
             return "";
         }
-        return WHITESPACE.matcher(ANY_TAG.matcher(SCRIPT_OR_STYLE.matcher(str).replaceAll(" ")).replaceAll(" ").replace("&nbsp;", " ").replace("&amp;", "&").replace("&quot;", "\"").replace("&#39;", "'")).replaceAll(" ").trim();
+        return WHITESPACE.matcher(decodeEntities(ANY_TAG.matcher(SCRIPT_OR_STYLE.matcher(str).replaceAll(" ")).replaceAll(" "))).replaceAll(" ").trim();
     }
 
     public static boolean looksBlocked(String str) {

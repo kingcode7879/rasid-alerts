@@ -1923,8 +1923,10 @@ public class MainActivity extends Activity {
     private void loadDescription(final Listing listing, final TextView textView, final Button button,
                                  final int i, final Runnable onDescriptionReady) {
         if (listing.description != null && !listing.description.trim().isEmpty()) {
+            // تنظيف الوصف المحفوظ من نسخة أقدم أيضًا (مثل &bull;) قبل العرض والرسالة.
+            listing.description = ListingParser.cleanDescription(listing.description);
             textView.setTextColor(COLOR_MUTED);
-            textView.setText(listing.description.trim());
+            textView.setText(listing.description);
             button.setVisibility(8);
             if (onDescriptionReady != null) {
                 onDescriptionReady.run();
@@ -1946,7 +1948,7 @@ public class MainActivity extends Activity {
                     final String strFetchDescription = fetched;
                     final String errorMessage = message;
                     if (strFetchDescription != null && !strFetchDescription.trim().isEmpty()) {
-                        listing.description = strFetchDescription.trim();
+                        listing.description = ListingParser.cleanDescription(strFetchDescription);
                         MainActivity.this.engine.saveDescription(listing.id, listing.description);
                     }
                     MainActivity.this.runOnUiThread(new Runnable() { // from class: com.ali.rasidalerts.MainActivity.38.1
@@ -1971,7 +1973,7 @@ public class MainActivity extends Activity {
                                 button.setVisibility(8);
                             } else {
                                 textView.setTextColor(MainActivity.COLOR_MUTED);
-                                textView.setText(strFetchDescription.trim());
+                                textView.setText(ListingParser.cleanDescription(strFetchDescription));
                                 button.setVisibility(8);
                             }
                             if (onDescriptionReady != null) {
