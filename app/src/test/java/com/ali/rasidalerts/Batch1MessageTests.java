@@ -1,5 +1,9 @@
 package com.ali.rasidalerts;
 
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Paths;
+
 public final class Batch1MessageTests {
     private static int passed;
     private static int failed;
@@ -33,6 +37,36 @@ public final class Batch1MessageTests {
         check("UA fallback", UrlPolicy.asciiUserAgent("").startsWith("RasidAlerts/unknown"));
         check("UA arabic label stripped ascii", isAscii(UrlPolicy.asciiUserAgent("الإصدار 1.7.14")));
         check("UA null ascii", isAscii(UrlPolicy.asciiUserAgent(null)));
+
+        String local = SellerMessage.build("سوني 5 سليم", "نظيف مع يد وكرتون", 2);
+        check("local seller message generated immediately", local.contains("عارض سوني 5") && local.endsWith("؟"));
+        try {
+            String main = new String(Files.readAllBytes(Paths.get(
+                    "app/src/main/java/com/ali/rasidalerts/MainActivity.java")), StandardCharsets.UTF_8);
+            check("details shows generated seller message before copy",
+                    main.contains("text(\"رسالة للبائع\"")
+                            && main.contains("text(SellerMessage.build(listing)")
+                            && main.contains("sellerMessageView.setTextIsSelectable(true)"));
+            check("copy button copies displayed message only",
+                    main.contains("copyDisplayedSellerMessage(sellerMessageView)")
+                            && main.contains("messageView.getText().toString().trim()")
+                            && !main.contains("copySellerMessage(listing, button4)"));
+            check("AI starts automatically on details description ready",
+                    main.contains("prepareSellerMessage(listing, sellerMessageView")
+                            && main.contains("GeminiClient.analyzeToMessage(apiKey")
+                            && main.contains("messageView.setText(aiMessage)"));
+            check("AI does not block copying displayed local message",
+                    main.contains("تقدر تنسخ الرسالة الظاهرة الحين")
+                            && !main.contains("button.setEnabled(false);\n        button.setText(\"جارٍ تحليل الإعلان"));
+            check("AI failure keeps local message copyable",
+                    main.contains("تعذّر الذكاء، والرسالة العادية جاهزة للنسخ"));
+            check("image UA ascii in old UI", main.contains(
+                    "UrlPolicy.asciiUserAgent(AppVersion.versionName(this))"));
+            check("old UI purchase/about entry cards retained",
+                    main.contains("buildPurchaseLogEntryCard()") && main.contains("buildAboutEntryCard()"));
+        } catch (Exception e) {
+            check("seller message source checks readable", false);
+        }
 
         System.out.println("Batch1MessageTests: " + passed + " passed, " + failed + " failed");
         if (failed > 0) throw new AssertionError(failed + " failed");
