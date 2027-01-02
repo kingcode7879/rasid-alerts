@@ -78,6 +78,8 @@ public class MonitorEngine {
     public static final String KEY_LAST_ERROR = "last_error";
     public static final String KEY_LAST_RESULTS = "last_results_json";
     public static final String KEY_LAST_SUCCESS = "last_success_at";
+    public static final String KEY_LAST_WATCHDOG = "last_watchdog_at";
+    public static final String KEY_LAST_SERVICE_START = "last_service_start_at";
     public static final String KEY_MONITORING = "monitoring_enabled";
     public static final String KEY_MONITORING_SINCE = "monitoring_since";
     public static final String KEY_NEW_COUNT = "new_count";
@@ -118,6 +120,8 @@ public class MonitorEngine {
     public static final String PREFS = "rasid_alerts";
     private static volatile Thread checkOwner;
     private static volatile long checkOwnerSince;
+    /** اتصال جلب حراج الجاري؛ يُفصل عند إعلان علوق الفحص لأن المقاطعة وحدها قد لا تقطع قراءة سوكيت. */
+    private static volatile HttpURLConnection activeConnection;
     private final Context context;
     private volatile String storageWarning = "";
     private static final Object STORAGE_LOCK = new Object();
@@ -221,6 +225,13 @@ public class MonitorEngine {
         Thread thread = checkOwner;
         if (thread != null && checkOwnerSince > 0 && j - checkOwnerSince > 100000) {
             thread.interrupt();
+            HttpURLConnection connection = activeConnection;
+            if (connection != null) {
+                try {
+                    connection.disconnect();
+                } catch (Exception ignored) {
+                }
+            }
             return true;
         }
         return false;
@@ -2195,6 +2206,7 @@ public class MonitorEngine {
                 throw new IOException("تجاوز جلب الصفحة حدّه الزمني");
             }
             HttpURLConnection connection = (HttpURLConnection) new URL(url).openConnection();
+            activeConnection = connection;
             boolean streamClosed = false;
             try {
                 connection.setConnectTimeout((int) Math.min(8000L, remaining));
@@ -2266,6 +2278,10 @@ public class MonitorEngine {
                     connection.disconnect();
                 }
                 throw th;
+            } finally {
+                if (activeConnection == connection) {
+                    activeConnection = null;
+                }
             }
         }
         throw new IOException("رابط خارج سياسة روابط حراج، لم يُطلب.");

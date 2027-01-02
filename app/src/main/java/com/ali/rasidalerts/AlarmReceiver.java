@@ -22,6 +22,7 @@ public class AlarmReceiver extends BroadcastReceiver {
             return;
         }
         SharedPreferences sharedPreferences = context.getSharedPreferences(MonitorEngine.PREFS, 0);
+        sharedPreferences.edit().putLong(MonitorEngine.KEY_LAST_WATCHDOG, System.currentTimeMillis()).apply();
         if (sharedPreferences.getBoolean(MonitorEngine.KEY_MONITORING, false)) {
             long j = sharedPreferences.getLong(MonitorEngine.KEY_BLOCKED_UNTIL, 0L);
             long jCurrentTimeMillis = System.currentTimeMillis();
