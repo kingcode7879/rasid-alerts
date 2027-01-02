@@ -2,7 +2,7 @@
 # بناء مباشر بدون Gradle: aapt2 + javac + d8 + zipalign + apksigner
 # المتطلبات: JDK 17 و Android SDK فيه platforms/android-34 و build-tools/34.0.0
 #   JAVA_HOME=/path/to/jdk17 ANDROID_SDK=/path/to/android-sdk ./build.sh
-# الناتج: build/rasid-alerts-1.7.17-bull-description-apk.apk
+# الناتج: build/rasid-alerts-1.7.18-code-button-apk.apk
 # تنبيه: التوقيع بمفتاح جديد (recovered-signing.jks) وليس مفتاح الإصدار الأصلي،
 # فلا يثبّت هذا الـAPK فوق النسخة الحالية مع حفظ البيانات.
 set -euo pipefail
@@ -23,7 +23,7 @@ mkdir -p "$OUT/gen" "$OUT/classes" "$OUT/dex"
   --manifest app/src/main/AndroidManifest.xml \
   --rename-manifest-package com.ali.rasidalerts \
   --min-sdk-version 26 --target-sdk-version 34 \
-  --version-code 44 --version-name 1.7.17 \
+  --version-code 45 --version-name 1.7.18 \
   --java "$OUT/gen" -o "$OUT/base.apk" "$OUT/res.zip"
 
 find app/src/main/java "$OUT/gen" -name '*.java' > "$OUT/sources.txt"
@@ -47,6 +47,6 @@ if [ ! -f "$KEYSTORE" ]; then
 fi
 "$BT/apksigner" sign --ks "$KEYSTORE" --ks-pass pass:android \
   --key-pass pass:android --ks-key-alias recovered \
-  --out "$OUT/rasid-alerts-1.7.17-bull-description-apk.apk" "$OUT/aligned.apk"
-"$BT/apksigner" verify --print-certs "$OUT/rasid-alerts-1.7.17-bull-description-apk.apk" | head -3
-ls -lh "$OUT/rasid-alerts-1.7.17-bull-description-apk.apk"
+  --out "$OUT/rasid-alerts-1.7.18-code-button-apk.apk" "$OUT/aligned.apk"
+"$BT/apksigner" verify --print-certs "$OUT/rasid-alerts-1.7.18-code-button-apk.apk" | head -3
+ls -lh "$OUT/rasid-alerts-1.7.18-code-button-apk.apk"
