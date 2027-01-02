@@ -949,6 +949,7 @@ public class MainActivity extends Activity {
         this.showingCode = true;
         this.showingPurchaseLog = false;
         this.showingAbout = false;
+        this.showingAiSettings = false;
         ScrollView scrollViewPageScroll = pageScroll();
         scrollViewPageScroll.setBackground(pageBackground());
         LinearLayout linearLayoutPageRoot = pageRoot();
@@ -974,6 +975,7 @@ public class MainActivity extends Activity {
         if (editText != null) {
             editText.setText("");
         }
+        this.codeInput = null;
         View view = this.homeView;
         if (view != null) {
             setContentView(view);
