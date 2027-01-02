@@ -2454,7 +2454,12 @@ public class MainActivity extends Activity {
             if (z) {
                 sb.append("\n⏳ تهدئة حظر: الفحص متوقف مؤقتًا حتى ").append(MonitorEngine.formatTime12(j3)).append(" (بعد نحو ").append(Math.max(1L, ((j3 - jCurrentTimeMillis) + 59999) / 60000)).append(" دقيقة) بسبب تقييد/حظر من الموقع، وسيستأنف تلقائيًا بعدها.");
             } else if (z2) {
-                sb.append("\n⚠ آخر فحص ناجح قبل ").append(jMinutesSince).append(" دقيقة رغم أن الرصد مفعّل: الجوال غالبًا نوّم التطبيق. فعّل استثناء البطارية والتشغيل التلقائي لهذا التطبيق من إعدادات الجوال، وسيعيد المنبّه إحياء الرصد تلقائيًا.");
+                sb.append("\n⚠ آخر فحص ناجح قبل ").append(jMinutesSince).append(" دقيقة رغم أن الرصد مفعّل: ");
+                if (z3) {
+                    sb.append("استثناء البطارية مفعّل، لكن الجوال غالبًا أوقف الخدمة من إدارة الطاقة. فعّل «التشغيل التلقائي» و«عدم تقييد التطبيق» لراصد الإعلانات من إعدادات الجوال، وسيعيد المنبّه إحياء الرصد تلقائيًا.");
+                } else {
+                    sb.append("الجوال غالبًا نوّم التطبيق. فعّل استثناء البطارية والتشغيل التلقائي لهذا التطبيق من إعدادات الجوال، وسيعيد المنبّه إحياء الرصد تلقائيًا.");
+                }
                 long jWatchdog = sharedPreferencesPrefs.getLong(MonitorEngine.KEY_LAST_WATCHDOG, 0L);
                 long jServiceStart = sharedPreferencesPrefs.getLong(MonitorEngine.KEY_LAST_SERVICE_START, 0L);
                 sb.append("\nتشخيص: استثناء البطارية ").append(z3 ? "مفعّل فعليًا" : "غير مفعّل فعليًا")
