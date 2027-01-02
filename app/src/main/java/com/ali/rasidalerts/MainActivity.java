@@ -118,6 +118,7 @@ public class MainActivity extends Activity {
     private boolean showingAiSettings = false;
     private boolean showingPurchaseLog = false;
     private boolean showingAbout = false;
+    private boolean showingCode = false;
     private boolean detailsReturnToPurchaseLog = false;
     private boolean darkMode = false;
     private int detailsToken = 0;
@@ -685,7 +686,7 @@ public class MainActivity extends Activity {
         linearLayoutPageRoot.addView(spacer(16), matchWrap());
         linearLayoutPageRoot.addView(buildAiEntryCard(), matchWrap());
         linearLayoutPageRoot.addView(spacer(16), matchWrap());
-        linearLayoutPageRoot.addView(buildCodeCard(), matchWrap());
+        linearLayoutPageRoot.addView(buildCodeEntryCard(), matchWrap());
         linearLayoutPageRoot.addView(spacer(16), matchWrap());
         linearLayoutPageRoot.addView(buildAboutEntryCard(), matchWrap());
         linearLayoutPageRoot.addView(spacer(16), matchWrap());
@@ -935,6 +936,52 @@ public class MainActivity extends Activity {
         }
     }
 
+    private View buildCodeEntryCard() {
+        return buildEntryCard("الكود", "دخول واجهة المطور", new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                MainActivity.this.openCodePage();
+            }
+        });
+    }
+    /* JADX INFO: Access modifiers changed from: private */
+    private void openCodePage() {
+        this.showingCode = true;
+        this.showingPurchaseLog = false;
+        this.showingAbout = false;
+        this.showingAiSettings = false;
+        ScrollView scrollViewPageScroll = pageScroll();
+        scrollViewPageScroll.setBackground(pageBackground());
+        LinearLayout linearLayoutPageRoot = pageRoot();
+        scrollViewPageScroll.addView(linearLayoutPageRoot, matchWrap());
+        Button button = button("‹ رجوع", COLOR_ACCENT2);
+        button.setOnClickListener(new View.OnClickListener() {
+            @Override
+            public void onClick(View view) {
+                MainActivity.this.closeCodePage();
+            }
+        });
+        linearLayoutPageRoot.addView(button, matchWrap());
+        linearLayoutPageRoot.addView(spacer(16), matchWrap());
+        linearLayoutPageRoot.addView(text("الكود", 24, COLOR_TEXT, true), matchWrap());
+        linearLayoutPageRoot.addView(spacer(16), matchWrap());
+        linearLayoutPageRoot.addView(buildCodeCard(), matchWrap());
+        setContentView(scrollViewPageScroll);
+    }
+    /* JADX INFO: Access modifiers changed from: private */
+    private void closeCodePage() {
+        this.showingCode = false;
+        EditText editText = this.codeInput;
+        if (editText != null) {
+            editText.setText("");
+        }
+        this.codeInput = null;
+        View view = this.homeView;
+        if (view != null) {
+            setContentView(view);
+        }
+        showInfo(true);
+    }
     private View buildCodeCard() {
         LinearLayout linearLayoutCard = card();
         linearLayoutCard.addView(text("الكود", 20, COLOR_TEXT, true), matchWrap());
@@ -1355,6 +1402,7 @@ public class MainActivity extends Activity {
         this.showingAiSettings = false;
         this.showingPurchaseLog = false;
         this.showingAbout = false;
+        this.showingCode = false;
         this.detailsReturnToPurchaseLog = false;
         this.purchasesContainer = null;
         this.lastRecentSignature = "";
@@ -1912,6 +1960,8 @@ public class MainActivity extends Activity {
             closeAbout();
         } else if (this.showingAiSettings) {
             closeAiSettings();
+        } else if (this.showingCode) {
+            closeCodePage();
         } else if (this.showingInfo) {
             showInfo(false);
         } else {
