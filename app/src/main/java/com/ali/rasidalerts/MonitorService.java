@@ -110,11 +110,18 @@ public class MonitorService extends Service {
         }
         long j;
         long jCurrentTimeMillis = System.currentTimeMillis();
+        this.engine.prefs().edit().putLong(MonitorEngine.KEY_LAST_SERVICE_START, jCurrentTimeMillis).apply();
         long jBlockedUntil = this.engine.blockedUntil();
         if (ACTION_CHECK_NOW.equals(action)) {
+            startForegroundWith(buildStatusNotification(jBlockedUntil > jCurrentTimeMillis ? cooldownStatus(jBlockedUntil) : "يبدأ الفحص الآن…"));
+            if (this.scheduler.restartPeriodicIfStuck(this.checkTask, this.engine.intervalMinutes(), TimeUnit.MINUTES, jCurrentTimeMillis)) {
+                // «فحص الآن» ينقذ الرصد بنفسه: خيط عالق استُبدل وبدأ فحص جديد فورًا.
+                MonitorEngine.interruptIfStuck(jCurrentTimeMillis);
+                AlarmReceiver.schedule(this);
+                return START_STICKY;
+            }
             this.scheduler.interruptIfStuck(jCurrentTimeMillis);
             MonitorEngine.interruptIfStuck(jCurrentTimeMillis);
-            startForegroundWith(buildStatusNotification(jBlockedUntil > jCurrentTimeMillis ? cooldownStatus(jBlockedUntil) : "يبدأ الفحص الآن…"));
             if (this.scheduler.isRunning()) {
                 this.scheduler.execute(this.checkTask);
             } else {

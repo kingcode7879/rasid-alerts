@@ -48,6 +48,7 @@ public final class Batch1SchedulerPolicyTests {
         stuckThreadIsReplaced();
         normalCheckIsNotInterrupted();
         restartAfterShutdownWorks();
+        startPeriodicReplacesStuck();
         System.out.println("Batch1SchedulerPolicyTests: " + passed + " passed, " + failed + " failed");
         if (failed > 0) {
             System.exit(1);
@@ -262,6 +263,41 @@ public final class Batch1SchedulerPolicyTests {
         }, 0L, 10L, TimeUnit.SECONDS);
         check("periodic restarts after shutdown (stop then start)",
                 second.await(5, TimeUnit.SECONDS) && scheduler.isPeriodicActive());
+        scheduler.shutdownNow();
+    }
+
+    // إعادة الجدولة (فتح التطبيق) تستبدل العالق بدل الانتظار خلفه في الطابور.
+    private static void startPeriodicReplacesStuck() throws Exception {
+        CheckScheduler scheduler = new CheckScheduler(80L);
+        final AtomicBoolean releaseStuck = new AtomicBoolean(false);
+        final CountDownLatch stuckStarted = new CountDownLatch(1);
+        scheduler.startPeriodic(new Runnable() {
+            @Override
+            public void run() {
+                stuckStarted.countDown();
+                while (!releaseStuck.get()) {
+                    try {
+                        Thread.sleep(20L);
+                    } catch (InterruptedException ignored) {
+                    }
+                }
+            }
+        }, 0L, 10L, TimeUnit.SECONDS);
+        check("reschedule-stuck run started", stuckStarted.await(5, TimeUnit.SECONDS));
+        Thread.sleep(150L);
+        final CountDownLatch replacementRan = new CountDownLatch(1);
+        scheduler.startPeriodic(new Runnable() {
+            @Override
+            public void run() {
+                replacementRan.countDown();
+            }
+        }, 0L, 10L, TimeUnit.SECONDS);
+        check("startPeriodic runs replacement while old stuck",
+                replacementRan.await(5, TimeUnit.SECONDS) && !releaseStuck.get());
+        check("startPeriodic replacement periodic active", scheduler.isPeriodicActive());
+        releaseStuck.set(true);
+        Thread.sleep(150L);
+        check("stale completion keeps rescheduled periodic", scheduler.isPeriodicActive());
         scheduler.shutdownNow();
     }
 }

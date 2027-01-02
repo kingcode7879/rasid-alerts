@@ -65,6 +65,13 @@ public class CheckScheduler {
     }
 
     public synchronized void startPeriodic(Runnable runnable, long initialDelay, long period, TimeUnit timeUnit) {
+        // إعادة الجدولة (فتح التطبيق/تغيير المعدل/بدء صريح) يجب أن تنقذ
+        // الرصد أيضًا: إن كان الفحص الجاري عالقًا فوق العتبة، لا نضع
+        // الدورية الجديدة في طابور نفس المنفّذ أحادي الخيط خلفه للأبد،
+        // بل نستبدل المنفّذ كما يفعل watchdog تمامًا.
+        if (isStuckLocked(System.currentTimeMillis())) {
+            replaceExecutorLocked();
+        }
         ScheduledExecutorService scheduledExecutorServiceEnsureExecutorLocked = ensureExecutorLocked();
         ScheduledFuture<?> scheduledFuture = this.periodicTask;
         if (scheduledFuture != null) {
@@ -162,13 +169,17 @@ public class CheckScheduler {
      *
      * @return true إن استُبدل الخيط العالق وبُدئت دورية جديدة
      */
-    public synchronized boolean restartPeriodicIfStuck(Runnable runnable, long period, TimeUnit timeUnit, long now) {
+    private boolean isStuckLocked(long now) {
+        return this.runningThread != null && this.runningSince > 0
+                && now - this.runningSince > this.stuckThresholdMs;
+    }
+
+    /** مقاطعة العالق واستبدال المنفّذ كله؛ نهاية اليتيم لا تلمس الجديد (epoch). */
+    private void replaceExecutorLocked() {
         Thread thread = this.runningThread;
-        long since = this.runningSince;
-        if (thread == null || since <= 0 || now - since <= this.stuckThresholdMs) {
-            return false;
+        if (thread != null) {
+            thread.interrupt();
         }
-        thread.interrupt();
         this.epoch++;
         ScheduledFuture<?> scheduledFuture = this.periodicTask;
         if (scheduledFuture != null) {
@@ -183,6 +194,13 @@ public class CheckScheduler {
         this.runningThread = null;
         this.runningSince = 0L;
         this.executePendingOrRunning = false;
+    }
+
+    public synchronized boolean restartPeriodicIfStuck(Runnable runnable, long period, TimeUnit timeUnit, long now) {
+        if (!isStuckLocked(now)) {
+            return false;
+        }
+        replaceExecutorLocked();
         ScheduledExecutorService newExecutor = ensureExecutorLocked();
         this.periodicPending = true;
         this.periodicActive = true;

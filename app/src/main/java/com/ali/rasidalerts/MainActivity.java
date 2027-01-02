@@ -2455,6 +2455,12 @@ public class MainActivity extends Activity {
                 sb.append("\n⏳ تهدئة حظر: الفحص متوقف مؤقتًا حتى ").append(MonitorEngine.formatTime12(j3)).append(" (بعد نحو ").append(Math.max(1L, ((j3 - jCurrentTimeMillis) + 59999) / 60000)).append(" دقيقة) بسبب تقييد/حظر من الموقع، وسيستأنف تلقائيًا بعدها.");
             } else if (z2) {
                 sb.append("\n⚠ آخر فحص ناجح قبل ").append(jMinutesSince).append(" دقيقة رغم أن الرصد مفعّل: الجوال غالبًا نوّم التطبيق. فعّل استثناء البطارية والتشغيل التلقائي لهذا التطبيق من إعدادات الجوال، وسيعيد المنبّه إحياء الرصد تلقائيًا.");
+                long jWatchdog = sharedPreferencesPrefs.getLong(MonitorEngine.KEY_LAST_WATCHDOG, 0L);
+                long jServiceStart = sharedPreferencesPrefs.getLong(MonitorEngine.KEY_LAST_SERVICE_START, 0L);
+                sb.append("\nتشخيص: استثناء البطارية ").append(z3 ? "مفعّل فعليًا" : "غير مفعّل فعليًا")
+                        .append(" • آخر منبّه إحياء: ").append(jWatchdog > 0 ? MonitorEngine.formatTime12(jWatchdog) : "لم يصل بعد")
+                        .append(" • آخر بدء خدمة: ").append(jServiceStart > 0 ? MonitorEngine.formatTime12(jServiceStart) : "غير مسجل")
+                        .append(". اضغط «فحص الآن»؛ إن لم يتقدم «آخر فحص» خلال دقيقة فصوّر هذه البطاقة.");
             } else if (zIsMonitoring && !z3) {
                 sb.append("\nتنبيه: التطبيق غير مستثنى من تحسين البطارية، وقد ينوّمه الجوال فيتأخر الفحص. اضغط «استثناء البطارية» لفحص أدق.");
             }
